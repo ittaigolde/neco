@@ -101,6 +101,21 @@ function tokenizeMacro(sequence) {
   return parts;
 }
 
+const INDICATOR_PREFIX = '🫡 ';
+
+function loadIndicator() {
+  try {
+    const s = JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8'));
+    return s.showIndicator !== undefined ? s.showIndicator : true;
+  } catch (e) { return true; }
+}
+
+function injectTitlePrefix(data, prefix) {
+  return data.replace(/(\x1b\][012];)(.*?)(\x07|\x1b\\)/gs, (_, osc, title, term) => {
+    return title.startsWith(prefix) ? _ : `${osc}${prefix}${title}${term}`;
+  });
+}
+
 function showSplash() {
   process.stdout.write(ALT_SCREEN_ENTER);
   const shellLine = shellMode ? ` \x1b[33m[NO COMMAND] Wrapping terminal (${DEFAULT_SHELL})\x1b[0m\n` : '';
@@ -121,7 +136,9 @@ if (process.platform === 'win32') {
   try { command = execFileSync('which', [rawCommand], { encoding: 'utf8' }).trim(); } catch (e) {}
 }
 
+let showIndicator = loadIndicator();
 showSplash();
+if (showIndicator) process.stdout.write(`\x1b]0;${INDICATOR_PREFIX}neco\x07`);
 
 setTimeout(async () => {
   process.stdout.write(ALT_SCREEN_EXIT);
@@ -139,7 +156,11 @@ setTimeout(async () => {
   let currentTypingSpeed = 0;
   let macroDepth = 0;
 
-  ptyProcess.onData(data => { if (!isMenuOpen) process.stdout.write(data); });
+  ptyProcess.onData(data => {
+    if (!isMenuOpen) {
+      process.stdout.write(showIndicator ? injectTitlePrefix(data, INDICATOR_PREFIX) : data);
+    }
+  });
   process.stdout.on('resize', () => ptyProcess.resize(process.stdout.columns, process.stdout.rows));
 
   const onInput = (key) => {
@@ -230,6 +251,8 @@ setTimeout(async () => {
     process.stdout.write(ENABLE_WIN32_INPUT);
     setTimeout(() => {
       isMenuOpen = false;
+      showIndicator = loadIndicator();
+      if (showIndicator) process.stdout.write(`\x1b]0;${INDICATOR_PREFIX}neco\x07`);
       setupTerminal();
       ptyProcess.resize(process.stdout.columns, process.stdout.rows);
       if (callback) callback();

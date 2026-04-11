@@ -23,6 +23,7 @@ class CommanderUI {
     this.favorites = settings.favorites || this.getDefaultFavorites();
     this.lastActivePane = settings.lastActivePane || 'dir';
     this.macros = settings.macros || {};
+    this.showIndicator = settings.showIndicator !== undefined ? settings.showIndicator : true;
     this.editingMacro = false;
     this._closingEditor = false;
     this.helpPopup = null;
@@ -52,6 +53,7 @@ class CommanderUI {
     else this.dirList.focus();
     
     this.updatePaneLabels();
+    this.updateFooter();
   }
 
   loadSettings() {
@@ -66,7 +68,8 @@ class CommanderUI {
       lastCwd: this.cwd,
       favorites: this.favorites,
       lastActivePane: (this.screen.focused === this.favList) ? 'fav' : (this.screen.focused === this.macroList ? 'macro' : 'dir'),
-      macros: this.macros
+      macros: this.macros,
+      showIndicator: this.showIndicator
     };
     fs.writeFileSync(SETTINGS_FILE, JSON.stringify(settings, null, 2));
   }
@@ -180,10 +183,17 @@ class CommanderUI {
       bottom: 0,
       width: '100%',
       height: 1,
-      content: ` {bold}F1{/bold}: Help | {bold}F2{/bold}: Fav | {bold}${MOD_KEY}+2-9{/bold}: Set Path | {bold}Enter{/bold}: Edit | {bold}Esc{/bold}: Cancel`,
       tags: true,
       style: { bg: 'black', fg: 'white' }
     });
+  }
+
+  updateFooter() {
+    const ind = this.showIndicator ? '{green-fg}on{/green-fg}' : '{red-fg}off{/red-fg}';
+    this.footer.setContent(
+      ` {bold}F1{/bold}: Help | {bold}F2{/bold}: Fav | {bold}${MOD_KEY}+2-9{/bold}: Set Path | {bold}Enter{/bold}: Edit | {bold}I{/bold}: Indicator [${ind}] | {bold}Esc{/bold}: Cancel`
+    );
+    this.screen.render();
   }
 
   updateMacroDisplay() {
@@ -237,6 +247,12 @@ class CommanderUI {
     });
 
     this.screen.key(['f1'], () => this.showHelp());
+    this.screen.key(['i', 'I'], () => {
+      if (this.editingMacro || this.helpPopup || this.confirmPopup) return;
+      this.showIndicator = !this.showIndicator;
+      this.saveSettings();
+      this.updateFooter();
+    });
     this.screen.key(['d', 'D'], () => {
       this.dirList.focus();
       this.updatePaneLabels();
@@ -359,6 +375,7 @@ class CommanderUI {
         '{bold}Files and Favorites{/bold}',
         '  Enter on a file inserts @"path" into the wrapped CLI.',
         '  F2 toggles the current directory as a favorite.',
+        '  I toggles the 🫡 indicator in the terminal title bar.',
         '',
         '{bold}Macros{/bold}',
         `  ${MOD_KEY}+2..9 runs macros. In commander, ${MOD_KEY}+2..9 stores the selected path or directory.`,
