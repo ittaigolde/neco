@@ -1,3 +1,4 @@
+#!/usr/bin/env node
 const pty = require('node-pty');
 const path = require('path');
 const fs = require('fs');
