@@ -14,6 +14,11 @@ const ALT_SCREEN_EXIT = '\x1b[?1049l';
 const DISABLE_WIN32_INPUT = '\x1b[?9001l';
 const ENABLE_WIN32_INPUT = '\x1b[?9001h';
 
+if (process.env.NECO_RUNNING) {
+  console.error('neco: already running inside neco');
+  process.exit(1);
+}
+
 const rawCommand = process.argv[2];
 const args = process.argv.slice(3);
 
@@ -98,7 +103,8 @@ function tokenizeMacro(sequence) {
 
 function showSplash() {
   process.stdout.write(ALT_SCREEN_ENTER);
-  console.log(`\x1b[2J\x1b[H\n      \x1b[1m\x1b[36mNEURAL COMMANDER\x1b[0m\n\n      \x1b[36m░█▄░█░█▀▀░█▀▀░█▀█\x1b[0m\n      \x1b[36m░█░▀█░█▀▀░█░░░█░█\x1b[0m\n      \x1b[36m░▀░░▀░▀▀▀░▀▀▀░▀▀▀\x1b[0m\n\n           \x1b[33m(￣^￣)ゞ\x1b[0m\n      \x1b[33mSTANDING BY, SIR.\x1b[0m\n\n \x1b[32m[SYSTEM READY]\x1b[0m\n \x1b[33m[HOTKEYS]: \x1b[1m${MOD_KEY}+1\x1b[0m (Explorer) | \x1b[1m${MOD_KEY}+2..9\x1b[0m (Macros)\n`);
+  const shellLine = shellMode ? ` \x1b[33m[NO COMMAND] Wrapping terminal (${DEFAULT_SHELL})\x1b[0m\n` : '';
+  console.log(`\x1b[2J\x1b[H\n      \x1b[1m\x1b[36mNEURAL COMMANDER\x1b[0m\n\n      \x1b[36m░█▄░█░█▀▀░█▀▀░█▀█\x1b[0m\n      \x1b[36m░█░▀█░█▀▀░█░░░█░█\x1b[0m\n      \x1b[36m░▀░░▀░▀▀▀░▀▀▀░▀▀▀\x1b[0m\n\n           \x1b[33m(￣^￣)ゞ\x1b[0m\n      \x1b[33mSTANDING BY, SIR.\x1b[0m\n\n \x1b[32m[SYSTEM READY]\x1b[0m\n \x1b[33m[HOTKEYS]: \x1b[1m${MOD_KEY}+1\x1b[0m (Explorer) | \x1b[1m${MOD_KEY}+2..9\x1b[0m (Macros)\n${shellLine}`);
 }
 
 let command = rawCommand || DEFAULT_SHELL;
@@ -125,7 +131,7 @@ setTimeout(async () => {
     cols: process.stdout.columns,
     rows: process.stdout.rows,
     cwd: process.cwd(),
-    env: process.env
+    env: { ...process.env, NECO_RUNNING: '1' }
   });
 
   let isMenuOpen = false;
@@ -231,4 +237,4 @@ setTimeout(async () => {
   }
 
   ptyProcess.onExit(({ exitCode }) => process.exit(exitCode));
-}, 2000);
+}, shellMode ? 3500 : 2000);
