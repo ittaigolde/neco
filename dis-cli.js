@@ -2,6 +2,7 @@ const pty = require('node-pty');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
+const { execFileSync } = require('child_process');
 const CommanderUI = require('./src/commander-ui');
 
 const SETTINGS_FILE = path.join(os.homedir(), '.dis-cli-settings.json');
@@ -27,11 +28,15 @@ const MACRO_KEYS = {
   '\x1b9': 9, '\x1b[57;10;57;1;2;1_': 9
 };
 
+const MOD_KEY = process.platform === 'win32' ? 'ALT' : 'OPT';
+
 const TOKEN_MAP = {
   '<enter>': '\r', '<tab>': '\t', '<esc>': '\x1b',
   '<up>': '\x1b[A', '<down>': '\x1b[B', '<left>': '\x1b[D', '<right>': '\x1b[C',
   '<alt-1>': '\x1b1', '<alt-2>': '\x1b2', '<alt-3>': '\x1b3', '<alt-4>': '\x1b4',
-  '<alt-5>': '\x1b5', '<alt-6>': '\x1b6', '<alt-7>': '\x1b7', '<alt-8>': '\x1b8', '<alt-9>': '\x1b9'
+  '<alt-5>': '\x1b5', '<alt-6>': '\x1b6', '<alt-7>': '\x1b7', '<alt-8>': '\x1b8', '<alt-9>': '\x1b9',
+  '<opt-1>': '\x1b1', '<opt-2>': '\x1b2', '<opt-3>': '\x1b3', '<opt-4>': '\x1b4',
+  '<opt-5>': '\x1b5', '<opt-6>': '\x1b6', '<opt-7>': '\x1b7', '<opt-8>': '\x1b8', '<opt-9>': '\x1b9'
 };
 
 function tokenizeMacro(sequence) {
@@ -70,7 +75,7 @@ function tokenizeMacro(sequence) {
 
 function showSplash() {
   process.stdout.write(ALT_SCREEN_ENTER);
-  console.log('\x1b[2J\x1b[H\n      \x1b[1m\x1b[36mNEURAL COMMANDER\x1b[0m\n\n      \x1b[36m░█▄░█░█▀▀░█▀▀░█▀█\x1b[0m\n      \x1b[36m░█░▀█░█▀▀░█░░░█░█\x1b[0m\n      \x1b[36m░▀░░▀░▀▀▀░▀▀▀░▀▀▀\x1b[0m\n\n           \x1b[33m(￣^￣)ゞ\x1b[0m\n      \x1b[33mSTANDING BY, SIR.\x1b[0m\n\n \x1b[32m[SYSTEM READY]\x1b[0m\n \x1b[33m[HOTKEYS]: \x1b[1mALT+1\x1b[0m (Explorer) | \x1b[1mALT+2..9\x1b[0m (Macros)\n');
+  console.log(`\x1b[2J\x1b[H\n      \x1b[1m\x1b[36mNEURAL COMMANDER\x1b[0m\n\n      \x1b[36m░█▄░█░█▀▀░█▀▀░█▀█\x1b[0m\n      \x1b[36m░█░▀█░█▀▀░█░░░█░█\x1b[0m\n      \x1b[36m░▀░░▀░▀▀▀░▀▀▀░▀▀▀\x1b[0m\n\n           \x1b[33m(￣^￣)ゞ\x1b[0m\n      \x1b[33mSTANDING BY, SIR.\x1b[0m\n\n \x1b[32m[SYSTEM READY]\x1b[0m\n \x1b[33m[HOTKEYS]: \x1b[1m${MOD_KEY}+1\x1b[0m (Explorer) | \x1b[1m${MOD_KEY}+2..9\x1b[0m (Macros)\n`);
 }
 
 let command = rawCommand;
@@ -78,6 +83,8 @@ let spawnArgs = args;
 if (process.platform === 'win32') {
   command = 'cmd.exe';
   spawnArgs = ['/c', rawCommand, ...args];
+} else if (!path.isAbsolute(rawCommand)) {
+  try { command = execFileSync('which', [rawCommand], { encoding: 'utf8' }).trim(); } catch (e) {}
 }
 
 showSplash();
@@ -142,8 +149,8 @@ setTimeout(async () => {
       if (!token) continue;
       
       if (part.type === 'token' && TOKEN_MAP[token]) {
-        if (token === '<alt-1>') openMenu();
-        else if (token.startsWith('<alt-')) {
+        if (token === '<alt-1>' || token === '<opt-1>') openMenu();
+        else if (token.startsWith('<alt-') || token.startsWith('<opt-')) {
           const id = parseInt(token.match(/\d+/)[0]);
           if (id !== 1) await runMacro(id);
         }

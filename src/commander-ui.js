@@ -4,11 +4,13 @@ const path = require('path');
 const os = require('os');
 
 const SETTINGS_FILE = path.join(os.homedir(), '.dis-cli-settings.json');
+const MOD_KEY = process.platform === 'win32' ? 'Alt' : 'Opt';
 const VALID_MACRO_TOKENS = new Set([
   '<enter>', '<tab>', '<esc>',
   '<up>', '<down>', '<left>', '<right>',
   '<typing-start>', '<typing-end>',
-  '<alt-1>', '<alt-2>', '<alt-3>', '<alt-4>', '<alt-5>', '<alt-6>', '<alt-7>', '<alt-8>', '<alt-9>'
+  '<alt-1>', '<alt-2>', '<alt-3>', '<alt-4>', '<alt-5>', '<alt-6>', '<alt-7>', '<alt-8>', '<alt-9>',
+  '<opt-1>', '<opt-2>', '<opt-3>', '<opt-4>', '<opt-5>', '<opt-6>', '<opt-7>', '<opt-8>', '<opt-9>'
 ]);
 
 class CommanderUI {
@@ -22,6 +24,7 @@ class CommanderUI {
     this.lastActivePane = settings.lastActivePane || 'dir';
     this.macros = settings.macros || {};
     this.editingMacro = false;
+    this._closingEditor = false;
     this.helpPopup = null;
     this.confirmPopup = null;
 
@@ -177,7 +180,7 @@ class CommanderUI {
       bottom: 0,
       width: '100%',
       height: 1,
-      content: ' {bold}F1{/bold}: Help | {bold}F2{/bold}: Fav | {bold}Alt+2-9{/bold}: Set Path | {bold}Enter{/bold}: Edit | {bold}Esc{/bold}: Cancel',
+      content: ` {bold}F1{/bold}: Help | {bold}F2{/bold}: Fav | {bold}${MOD_KEY}+2-9{/bold}: Set Path | {bold}Enter{/bold}: Edit | {bold}Esc{/bold}: Cancel`,
       tags: true,
       style: { bg: 'black', fg: 'white' }
     });
@@ -187,7 +190,7 @@ class CommanderUI {
     const items = [];
     for (let i = 2; i <= 9; i++) {
       const val = this.macros[i] || '(empty)';
-      items.push(`Alt-${i}: ${val}`);
+      items.push(`${MOD_KEY}-${i}: ${val}`);
     }
     this.macroList.setItems(items);
     this.screen.render();
@@ -358,8 +361,8 @@ class CommanderUI {
         '  F2 toggles the current directory as a favorite.',
         '',
         '{bold}Macros{/bold}',
-        '  Alt+2..9 runs macros. In commander, Alt+2..9 stores the selected path or directory.',
-        '  Tokens: <enter> <tab> <esc> <up> <down> <left> <right> <alt-2>..<alt-9>',
+        `  ${MOD_KEY}+2..9 runs macros. In commander, ${MOD_KEY}+2..9 stores the selected path or directory.`,
+        `  Tokens: <enter> <tab> <esc> <up> <down> <left> <right> <${MOD_KEY.toLowerCase()}-2>..<${MOD_KEY.toLowerCase()}-9>`,
         '  Timing: <wait 1> <typing-start> <typing-end>',
         '  Escape a token with \\ to type it literally, for example \\<enter>.',
         '',
@@ -396,7 +399,7 @@ class CommanderUI {
   assignMacro(id, value) {
     if (this.macros[id] && this.macros[id] !== value) {
       this.showConfirm(
-        `Override Alt-${id} with ${this.truncateValue(value, 54)}?`,
+        `Override ${MOD_KEY}-${id} with ${this.truncateValue(value, 54)}?`,
         () => {
           this.macros[id] = value;
           this.saveSettings();
@@ -436,12 +439,14 @@ class CommanderUI {
       content: `${message}\n\nEnter/Y: override   Esc/N: cancel`
     });
 
+    const confirmKeypressTarget = process.platform === 'win32' ? this.screen.program : popup;
+
     let closed = false;
     const cleanup = (confirmed) => {
       if (closed) return;
       closed = true;
       this.screen.program.input.removeListener('data', onRawConfirmData);
-      this.screen.program.removeListener('keypress', onConfirmKeypress);
+      confirmKeypressTarget.removeListener('keypress', onConfirmKeypress);
       popup.destroy();
       this.confirmPopup = null;
       if (previousFocus && !previousFocus.detached) previousFocus.focus();
@@ -467,7 +472,7 @@ class CommanderUI {
     this.confirmPopup = popup;
     this.confirmPopup._cleanup = cleanup;
     this.screen.program.input.on('data', onRawConfirmData);
-    this.screen.program.on('keypress', onConfirmKeypress);
+    confirmKeypressTarget.on('keypress', onConfirmKeypress);
     popup.focus();
     this.screen.render();
   }
@@ -480,6 +485,7 @@ class CommanderUI {
 
   editMacro(id) {
     if (this.editingMacro) return;
+    if (this._closingEditor) return;
     this.editingMacro = true;
 
     let value = this.macros[id] || '';
@@ -493,7 +499,7 @@ class CommanderUI {
       width: '80%',
       height: 7,
       border: 'line',
-      label: ` Edit Alt-${id} Macro `,
+      label: ` Edit ${MOD_KEY}-${id} Macro `,
       keys: true,
       keyable: true,
       tags: true,
@@ -501,6 +507,8 @@ class CommanderUI {
         border: { fg: 'yellow' }
       }
     });
+
+    const editKeypressTarget = process.platform === 'win32' ? this.screen.program : prompt;
 
     const help = blessed.box({
       parent: prompt,
@@ -518,7 +526,7 @@ class CommanderUI {
       left: 1,
       height: 1,
       width: '100%-4',
-      content: 'Tokens: <enter> <tab> <esc> <arrows> <alt-2..9> <wait 1> <typing-start/end> | \\<token> literal',
+      content: `Tokens: <enter> <tab> <esc> <arrows> <${MOD_KEY.toLowerCase()}-2..9> <wait 1> <typing-start/end> | \\<token> literal`,
       style: { fg: 'cyan' }
     });
 
@@ -572,10 +580,14 @@ class CommanderUI {
       this.editingMacro = false;
       this.screen.grabKeys = false;
       this.screen.program.input.removeListener('data', onRawEditData);
-      this.screen.program.removeListener('keypress', onKeypress);
+      editKeypressTarget.removeListener('keypress', onKeypress);
       prompt.destroy();
       this.macroList.focus();
       this.screen.render();
+      if (process.platform !== 'win32') {
+        this._closingEditor = true;
+        setImmediate(() => { this._closingEditor = false; });
+      }
     };
 
     const save = () => {
@@ -639,7 +651,13 @@ class CommanderUI {
     };
 
     this.screen.program.input.on('data', onRawEditData);
-    this.screen.program.on('keypress', onKeypress);
+    if (process.platform === 'win32') {
+      editKeypressTarget.on('keypress', onKeypress);
+    } else {
+      setImmediate(() => {
+        if (this.editingMacro) editKeypressTarget.on('keypress', onKeypress);
+      });
+    }
     this.screen.grabKeys = true;
     prompt.focus();
     this.screen.render();

@@ -13,6 +13,6 @@
   "dependencies": {
     "blessed": "^0.1.81",
     "cowsay": "^1.6.0",
-    "node-pty": "^1.1.0"
+    "node-pty": "^1.0.0"
   }
 }
