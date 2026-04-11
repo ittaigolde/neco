@@ -1,0 +1,204 @@
+const pty = require('node-pty');
+const path = require('path');
+const fs = require('fs');
+const os = require('os');
+const CommanderUI = require('./src/commander-ui');
+
+const SETTINGS_FILE = path.join(os.homedir(), '.dis-cli-settings.json');
+const HOTKEYS = ['\x1b1', '\x1b[49;2;49;1;2;1_'];
+const ALT_SCREEN_ENTER = '\x1b[?1049h';
+const ALT_SCREEN_EXIT = '\x1b[?1049l';
+const DISABLE_WIN32_INPUT = '\x1b[?9001l';
+const ENABLE_WIN32_INPUT = '\x1b[?9001h';
+
+const promptIdx = process.argv.indexOf('--prompt');
+const initialPrompt = promptIdx > -1 ? process.argv[promptIdx + 1] : null;
+const rawCommand = process.argv.filter((a, i) => a !== '--prompt' && (i === 0 || process.argv[i-1] !== '--prompt'))[2] || 'npm';
+const args = process.argv.filter((a, i) => a !== '--prompt' && i > 2 && (process.argv[i-1] !== '--prompt'));
+
+const MACRO_KEYS = {
+  '\x1b2': 2, '\x1b[50;3;50;1;2;1_': 2,
+  '\x1b3': 3, '\x1b[51;4;51;1;2;1_': 3,
+  '\x1b4': 4, '\x1b[52;5;52;1;2;1_': 4,
+  '\x1b5': 5, '\x1b[53;6;53;1;2;1_': 5,
+  '\x1b6': 6, '\x1b[54;7;54;1;2;1_': 6,
+  '\x1b7': 7, '\x1b[55;8;55;1;2;1_': 7,
+  '\x1b8': 8, '\x1b[56;9;56;1;2;1_': 8,
+  '\x1b9': 9, '\x1b[57;10;57;1;2;1_': 9
+};
+
+const TOKEN_MAP = {
+  '<enter>': '\r', '<tab>': '\t', '<esc>': '\x1b',
+  '<up>': '\x1b[A', '<down>': '\x1b[B', '<left>': '\x1b[D', '<right>': '\x1b[C',
+  '<alt-1>': '\x1b1', '<alt-2>': '\x1b2', '<alt-3>': '\x1b3', '<alt-4>': '\x1b4',
+  '<alt-5>': '\x1b5', '<alt-6>': '\x1b6', '<alt-7>': '\x1b7', '<alt-8>': '\x1b8', '<alt-9>': '\x1b9'
+};
+
+function tokenizeMacro(sequence) {
+  const parts = [];
+  let buffer = '';
+
+  for (let i = 0; i < sequence.length; i++) {
+    if (sequence[i] === '\\' && sequence[i + 1] === '<') {
+      const end = sequence.indexOf('>', i + 2);
+      if (end !== -1) {
+        buffer += sequence.slice(i + 1, end + 1);
+        i = end;
+        continue;
+      }
+    }
+
+    if (sequence[i] === '<') {
+      const end = sequence.indexOf('>', i + 1);
+      if (end !== -1) {
+        if (buffer) {
+          parts.push({ type: 'text', value: buffer });
+          buffer = '';
+        }
+        parts.push({ type: 'token', value: sequence.slice(i, end + 1) });
+        i = end;
+        continue;
+      }
+    }
+
+    buffer += sequence[i];
+  }
+
+  if (buffer) parts.push({ type: 'text', value: buffer });
+  return parts;
+}
+
+function showSplash() {
+  process.stdout.write(ALT_SCREEN_ENTER);
+  console.log('\x1b[2J\x1b[H\n      \x1b[1m\x1b[36mNEURAL COMMANDER\x1b[0m\n\n      \x1b[36m░█▄░█░█▀▀░█▀▀░█▀█\x1b[0m\n      \x1b[36m░█░▀█░█▀▀░█░░░█░█\x1b[0m\n      \x1b[36m░▀░░▀░▀▀▀░▀▀▀░▀▀▀\x1b[0m\n\n           \x1b[33m(￣^￣)ゞ\x1b[0m\n      \x1b[33mSTANDING BY, SIR.\x1b[0m\n\n \x1b[32m[SYSTEM READY]\x1b[0m\n \x1b[33m[HOTKEYS]: \x1b[1mALT+1\x1b[0m (Explorer) | \x1b[1mALT+2..9\x1b[0m (Macros)\n');
+}
+
+let command = rawCommand;
+let spawnArgs = args;
+if (process.platform === 'win32') {
+  command = 'cmd.exe';
+  spawnArgs = ['/c', rawCommand, ...args];
+}
+
+showSplash();
+
+setTimeout(async () => {
+  process.stdout.write(ALT_SCREEN_EXIT);
+  
+  const ptyProcess = pty.spawn(command, spawnArgs, {
+    name: 'xterm-256color',
+    cols: process.stdout.columns,
+    rows: process.stdout.rows,
+    cwd: process.cwd(),
+    env: process.env
+  });
+
+  let isMenuOpen = false;
+  let isTyping = false;
+  let currentTypingSpeed = 0;
+  let macroDepth = 0;
+
+  ptyProcess.onData(data => { if (!isMenuOpen) process.stdout.write(data); });
+  process.stdout.on('resize', () => ptyProcess.resize(process.stdout.columns, process.stdout.rows));
+
+  const onInput = (key) => {
+    if (isTyping && currentTypingSpeed > 0) return;
+    if (HOTKEYS.includes(key)) { openMenu(); return; }
+    if (MACRO_KEYS[key]) { runMacro(MACRO_KEYS[key]); return; }
+    if (!isMenuOpen) ptyProcess.write(key);
+  };
+
+  const setupTerminal = () => {
+    process.stdin.removeListener('data', onInput);
+    process.stdin.setRawMode(true);
+    process.stdin.resume();
+    process.stdin.setEncoding('utf8');
+    process.stdin.on('data', onInput);
+  };
+
+  setupTerminal();
+
+  async function runMacro(id) {
+    if (macroDepth > 5) return;
+    if (!fs.existsSync(SETTINGS_FILE)) return;
+    try {
+      const settings = JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8'));
+      const sequence = settings.macros && settings.macros[id];
+      if (sequence) {
+        macroDepth++;
+        await executeMacro(sequence);
+        macroDepth--;
+      }
+    } catch (e) {}
+  }
+
+  async function executeMacro(sequence) {
+    const wasTyping = isTyping;
+    isTyping = true;
+    const parts = tokenizeMacro(sequence);
+    
+    for (const part of parts) {
+      const token = part.value;
+      if (!token) continue;
+      
+      if (part.type === 'token' && TOKEN_MAP[token]) {
+        if (token === '<alt-1>') openMenu();
+        else if (token.startsWith('<alt-')) {
+          const id = parseInt(token.match(/\d+/)[0]);
+          if (id !== 1) await runMacro(id);
+        }
+        else ptyProcess.write(TOKEN_MAP[token]);
+      } else if (part.type === 'token' && token === '<typing-start>') {
+        currentTypingSpeed = 60;
+      } else if (part.type === 'token' && token === '<typing-end>') {
+        currentTypingSpeed = 0;
+      } else if (part.type === 'token' && /^<wait\s+\d+>$/.test(token)) {
+        const ms = parseInt(token.match(/\d+/) || 1) * 1000;
+        await new Promise(r => setTimeout(r, ms));
+      } else {
+        if (currentTypingSpeed > 0) {
+          for (const char of token) {
+            ptyProcess.write(char);
+            await new Promise(r => setTimeout(r, currentTypingSpeed));
+          }
+        } else {
+          ptyProcess.write(token);
+        }
+      }
+    }
+    isTyping = wasTyping;
+  }
+
+  function openMenu() {
+    if (isMenuOpen) return;
+    isMenuOpen = true;
+    process.stdin.removeListener('data', onInput);
+    process.stdin.setRawMode(false);
+    process.stdin.pause();
+    process.stdout.write(DISABLE_WIN32_INPUT);
+    process.stdout.write(ALT_SCREEN_ENTER);
+
+    new CommanderUI(
+      (selectedPath) => closeMenu(() => ptyProcess.write(`@"${selectedPath}"`)),
+      () => closeMenu()
+    );
+  }
+
+  function closeMenu(callback) {
+    process.stdout.write(ALT_SCREEN_EXIT);
+    process.stdout.write(ENABLE_WIN32_INPUT);
+    setTimeout(() => {
+      isMenuOpen = false;
+      setupTerminal();
+      ptyProcess.resize(process.stdout.columns, process.stdout.rows);
+      if (callback) callback();
+    }, 100);
+  }
+
+  if (initialPrompt) {
+    await new Promise(r => setTimeout(r, 4000));
+    await executeMacro(initialPrompt);
+  }
+
+  ptyProcess.onExit(({ exitCode }) => process.exit(exitCode));
+}, 2000);
