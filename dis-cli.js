@@ -261,5 +261,8 @@ setTimeout(async () => {
     }, 100);
   }
 
-  ptyProcess.onExit(({ exitCode }) => process.exit(exitCode));
+  ptyProcess.onExit(({ exitCode }) => {
+    if (showIndicator) process.stdout.write('\x1b]0;\x07');
+    process.exit(exitCode);
+  });
 }, shellMode ? 3500 : 2000);
