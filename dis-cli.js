@@ -7,16 +7,40 @@ const { execFileSync } = require('child_process');
 const CommanderUI = require('./src/commander-ui');
 
 const SETTINGS_FILE = path.join(os.homedir(), '.dis-cli-settings.json');
+const MOD_KEY = process.platform === 'win32' ? 'ALT' : 'OPT';
 const HOTKEYS = ['\x1b1', '\x1b[49;2;49;1;2;1_'];
 const ALT_SCREEN_ENTER = '\x1b[?1049h';
 const ALT_SCREEN_EXIT = '\x1b[?1049l';
 const DISABLE_WIN32_INPUT = '\x1b[?9001l';
 const ENABLE_WIN32_INPUT = '\x1b[?9001h';
 
-const promptIdx = process.argv.indexOf('--prompt');
-const initialPrompt = promptIdx > -1 ? process.argv[promptIdx + 1] : null;
-const rawCommand = process.argv.filter((a, i) => a !== '--prompt' && (i === 0 || process.argv[i-1] !== '--prompt'))[2] || 'npm';
-const args = process.argv.filter((a, i) => a !== '--prompt' && i > 2 && (process.argv[i-1] !== '--prompt'));
+const rawCommand = process.argv[2];
+const args = process.argv.slice(3);
+
+const DEFAULT_SHELL = process.platform === 'win32'
+  ? (process.env.ComSpec || 'cmd.exe')
+  : (process.env.SHELL || '/bin/sh');
+const shellMode = !rawCommand;
+
+if (rawCommand === '--help' || rawCommand === '-h') {
+  console.log([
+    `Usage: neco [command] [args...]`,
+    ``,
+    `Wraps any CLI with a file explorer and hotkey macros.`,
+    `With no command, wraps a terminal (${DEFAULT_SHELL}).`,
+    ``,
+    `  neco claude`,
+    `  neco claude --resume`,
+    `  neco npm run dev`,
+    ``,
+    `Hotkeys:`,
+    `  ${MOD_KEY}+1    Open Commander (file explorer + macro editor)`,
+    `  ${MOD_KEY}+2-9  Run macro`,
+    ``,
+    `Press F1 inside neco for full help.`,
+  ].join('\n'));
+  process.exit(0);
+}
 
 const MACRO_KEYS = {
   '\x1b2': 2, '\x1b[50;3;50;1;2;1_': 2,
@@ -28,8 +52,6 @@ const MACRO_KEYS = {
   '\x1b8': 8, '\x1b[56;9;56;1;2;1_': 8,
   '\x1b9': 9, '\x1b[57;10;57;1;2;1_': 9
 };
-
-const MOD_KEY = process.platform === 'win32' ? 'ALT' : 'OPT';
 
 const TOKEN_MAP = {
   '<enter>': '\r', '<tab>': '\t', '<esc>': '\x1b',
@@ -79,12 +101,17 @@ function showSplash() {
   console.log(`\x1b[2J\x1b[H\n      \x1b[1m\x1b[36mNEURAL COMMANDER\x1b[0m\n\n      \x1b[36m░█▄░█░█▀▀░█▀▀░█▀█\x1b[0m\n      \x1b[36m░█░▀█░█▀▀░█░░░█░█\x1b[0m\n      \x1b[36m░▀░░▀░▀▀▀░▀▀▀░▀▀▀\x1b[0m\n\n           \x1b[33m(￣^￣)ゞ\x1b[0m\n      \x1b[33mSTANDING BY, SIR.\x1b[0m\n\n \x1b[32m[SYSTEM READY]\x1b[0m\n \x1b[33m[HOTKEYS]: \x1b[1m${MOD_KEY}+1\x1b[0m (Explorer) | \x1b[1m${MOD_KEY}+2..9\x1b[0m (Macros)\n`);
 }
 
-let command = rawCommand;
+let command = rawCommand || DEFAULT_SHELL;
 let spawnArgs = args;
 if (process.platform === 'win32') {
-  command = 'cmd.exe';
-  spawnArgs = ['/c', rawCommand, ...args];
-} else if (!path.isAbsolute(rawCommand)) {
+  if (shellMode) {
+    command = DEFAULT_SHELL;
+    spawnArgs = [];
+  } else {
+    command = 'cmd.exe';
+    spawnArgs = ['/c', rawCommand, ...args];
+  }
+} else if (!shellMode && !path.isAbsolute(rawCommand)) {
   try { command = execFileSync('which', [rawCommand], { encoding: 'utf8' }).trim(); } catch (e) {}
 }
 
@@ -201,11 +228,6 @@ setTimeout(async () => {
       ptyProcess.resize(process.stdout.columns, process.stdout.rows);
       if (callback) callback();
     }, 100);
-  }
-
-  if (initialPrompt) {
-    await new Promise(r => setTimeout(r, 4000));
-    await executeMacro(initialPrompt);
   }
 
   ptyProcess.onExit(({ exitCode }) => process.exit(exitCode));
