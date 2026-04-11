@@ -14,12 +14,12 @@ const VALID_MACRO_TOKENS = new Set([
 ]);
 
 class CommanderUI {
-  constructor(onSelect, onCancel) {
+  constructor(onSelect, onCancel, invocationCwd) {
     this.onSelect = onSelect;
     this.onCancel = onCancel;
-    
+
     const settings = this.loadSettings();
-    this.cwd = settings.lastCwd && fs.existsSync(settings.lastCwd) ? settings.lastCwd : process.cwd();
+    this.cwd = (invocationCwd && fs.existsSync(invocationCwd)) ? invocationCwd : process.cwd();
     this.favorites = settings.favorites || this.getDefaultFavorites();
     this.lastActivePane = settings.lastActivePane || 'dir';
     this.macros = settings.macros || {};

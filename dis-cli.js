@@ -7,6 +7,7 @@ const { execFileSync } = require('child_process');
 const CommanderUI = require('./src/commander-ui');
 
 const SETTINGS_FILE = path.join(os.homedir(), '.dis-cli-settings.json');
+const INVOCATION_CWD = process.cwd();
 const MOD_KEY = process.platform === 'win32' ? 'ALT' : 'OPT';
 const HOTKEYS = ['\x1b1', '\x1b[49;2;49;1;2;1_'];
 const ALT_SCREEN_ENTER = '\x1b[?1049h';
@@ -147,7 +148,7 @@ setTimeout(async () => {
     name: 'xterm-256color',
     cols: process.stdout.columns,
     rows: process.stdout.rows,
-    cwd: process.cwd(),
+    cwd: INVOCATION_CWD,
     env: { ...process.env, NECO_RUNNING: '1' }
   });
 
@@ -242,7 +243,8 @@ setTimeout(async () => {
 
     new CommanderUI(
       (selectedPath) => closeMenu(() => ptyProcess.write(`@"${selectedPath}"`)),
-      () => closeMenu()
+      () => closeMenu(),
+      INVOCATION_CWD
     );
   }
 
