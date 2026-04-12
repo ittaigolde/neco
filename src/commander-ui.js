@@ -2,9 +2,12 @@ const blessed = require('blessed');
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
+const { spawn } = require('child_process');
 
 const SETTINGS_FILE = path.join(os.homedir(), '.dis-cli-settings.json');
 const MOD_KEY = process.platform === 'win32' ? 'Alt' : 'Opt';
+// macOS Option+2..9 in terminals with Option key set to Normal (not Meta/ESC)
+const MAC_OPT_KEYS = { '™': 2, '£': 3, '¢': 4, '∞': 5, '§': 6, '¶': 7, '•': 8, 'ª': 9 };
 const VALID_MACRO_TOKENS = new Set([
   '<enter>', '<tab>', '<esc>',
   '<up>', '<down>', '<left>', '<right>',
@@ -12,6 +15,33 @@ const VALID_MACRO_TOKENS = new Set([
   '<alt-1>', '<alt-2>', '<alt-3>', '<alt-4>', '<alt-5>', '<alt-6>', '<alt-7>', '<alt-8>', '<alt-9>',
   '<opt-1>', '<opt-2>', '<opt-3>', '<opt-4>', '<opt-5>', '<opt-6>', '<opt-7>', '<opt-8>', '<opt-9>'
 ]);
+
+function formatSize(bytes) {
+  if (bytes >= 1024 * 1024 * 1024) return `${Math.ceil(bytes / (1024 * 1024 * 1024))}G`;
+  if (bytes >= 1024 * 1024) return `${Math.ceil(bytes / (1024 * 1024))}M`;
+  if (bytes >= 1024) return `${Math.ceil(bytes / 1024)}K`;
+  return `${bytes}B`;
+}
+
+function formatDate(date) {
+  const months = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+  const m = months[date.getMonth()];
+  const d = String(date.getDate()).padStart(2, ' ');
+  const y = String(date.getFullYear()).slice(2);
+  return `${m} ${d} ${y}`;
+}
+
+function openInExplorer(fullPath) {
+  try {
+    if (process.platform === 'darwin') {
+      spawn('open', ['-R', fullPath], { detached: true, stdio: 'ignore' }).unref();
+    } else if (process.platform === 'win32') {
+      spawn('explorer', ['/select,', fullPath.replace(/\//g, '\\')], { detached: true, stdio: 'ignore' }).unref();
+    } else {
+      spawn('xdg-open', [path.dirname(fullPath)], { detached: true, stdio: 'ignore' }).unref();
+    }
+  } catch (e) {}
+}
 
 class CommanderUI {
   constructor(onSelect, onCancel, invocationCwd) {
@@ -24,6 +54,8 @@ class CommanderUI {
     this.lastActivePane = settings.lastActivePane || 'dir';
     this.macros = settings.macros || {};
     this.showIndicator = settings.showIndicator !== undefined ? settings.showIndicator : true;
+    this.fileSort = settings.fileSort || { col: 'name', dir: 'asc' };
+    this.fileEntries = [];
     this.editingMacro = false;
     this._closingEditor = false;
     this.helpPopup = null;
@@ -47,11 +79,11 @@ class CommanderUI {
     this.updateDirectoryList();
     this.updateFavoritesList();
     this.updateMacroDisplay();
-    
+
     if (this.lastActivePane === 'fav') this.favList.focus();
     else if (this.lastActivePane === 'macro') this.macroList.focus();
     else this.dirList.focus();
-    
+
     this.updatePaneLabels();
     this.updateFooter();
   }
@@ -69,7 +101,8 @@ class CommanderUI {
       favorites: this.favorites,
       lastActivePane: (this.screen.focused === this.favList) ? 'fav' : (this.screen.focused === this.macroList ? 'macro' : 'dir'),
       macros: this.macros,
-      showIndicator: this.showIndicator
+      showIndicator: this.showIndicator,
+      fileSort: this.fileSort
     };
     fs.writeFileSync(SETTINGS_FILE, JSON.stringify(settings, null, 2));
   }
@@ -145,16 +178,45 @@ class CommanderUI {
       style: { selected: { bg: 'green', fg: 'white' } }
     });
 
-    this.fileList = blessed.list({
+    this.filePane = blessed.box({
       parent: this.mainContainer,
       left: '40%',
       width: '60%',
       height: '100%',
       label: ' Files (Tab) ',
       border: { type: 'line' },
+      style: { border: { fg: 'gray' } }
+    });
+
+    this.fileHeader = blessed.box({
+      parent: this.filePane,
+      top: 0,
+      left: 0,
+      width: '100%-2',
+      height: 1,
+      tags: true,
+      style: { fg: 'cyan' }
+    });
+
+    this.fileList = blessed.list({
+      parent: this.filePane,
+      top: 1,
+      left: 0,
+      width: '100%-2',
+      height: '100%-4',
       keys: true,
       vi: true,
       style: { selected: { bg: 'magenta', fg: 'white' } }
+    });
+
+    this.fileFooter = blessed.box({
+      parent: this.filePane,
+      bottom: 0,
+      left: 0,
+      width: '100%-2',
+      height: 1,
+      tags: true,
+      style: { fg: 'gray' }
     });
 
     this.macroPane = blessed.box({
@@ -186,6 +248,76 @@ class CommanderUI {
       tags: true,
       style: { bg: 'black', fg: 'white' }
     });
+  }
+
+  getFilePaneInnerWidth() {
+    return Math.max(20, Math.floor(this.screen.width * 0.6) - 2);
+  }
+
+  renderFileHeader() {
+    const w = this.getFilePaneInnerWidth();
+    const SIZE_W = 5;
+    const DATE_W = 9;
+    const nameW = Math.max(4, w - SIZE_W - DATE_W - DATE_W - 3);
+
+    const ind = (col) => {
+      if (this.fileSort.col !== col) return '';
+      return this.fileSort.dir === 'asc' ? '↑' : '↓';
+    };
+
+    const nameLbl = ('Name' + ind('name')).padEnd(nameW);
+    const sizeLbl = ('SIZE' + ind('size')).padStart(SIZE_W);
+    const creLbl = ('CRE' + ind('cre')).padEnd(DATE_W);
+    const updLbl = ('UPD' + ind('upd')).padEnd(DATE_W);
+
+    this.fileHeader.setContent(`{bold}${nameLbl} ${sizeLbl} ${creLbl} ${updLbl}{/bold}`);
+    this.screen.render();
+  }
+
+  renderFileRow(entry) {
+    const w = this.getFilePaneInnerWidth();
+    const SIZE_W = 5;
+    const DATE_W = 9;
+    const nameW = Math.max(4, w - SIZE_W - DATE_W - DATE_W - 3);
+
+    const name = entry.name.length > nameW
+      ? entry.name.slice(0, nameW - 1) + '…'
+      : entry.name.padEnd(nameW);
+    const size = formatSize(entry.size).padStart(SIZE_W);
+    const cre = formatDate(entry.birthtime).padEnd(DATE_W);
+    const upd = formatDate(entry.mtime).padEnd(DATE_W);
+
+    return `${name} ${size} ${cre} ${upd}`;
+  }
+
+  sortFileEntries(entries) {
+    const { col, dir } = this.fileSort;
+    const mult = dir === 'asc' ? 1 : -1;
+    return [...entries].sort((a, b) => {
+      let cmp = 0;
+      if (col === 'name') cmp = a.name.localeCompare(b.name);
+      else if (col === 'size') cmp = a.size - b.size;
+      else if (col === 'cre') cmp = a.birthtime - b.birthtime;
+      else if (col === 'upd') cmp = a.mtime - b.mtime;
+      return cmp * mult;
+    });
+  }
+
+  setFileSort(col) {
+    if (this.fileSort.col === col) {
+      this.fileSort.dir = this.fileSort.dir === 'asc' ? 'desc' : 'asc';
+    } else {
+      this.fileSort = { col, dir: 'asc' };
+    }
+    this.saveSettings();
+    this.fileEntries = this.sortFileEntries(this.fileEntries);
+    this.renderFileList();
+    this.renderFileHeader();
+  }
+
+  renderFileList() {
+    this.fileList.setItems(this.fileEntries.map(e => this.renderFileRow(e)));
+    this.screen.render();
   }
 
   updateFooter() {
@@ -265,7 +397,7 @@ class CommanderUI {
       this.macroList.focus();
       this.updatePaneLabels();
     });
-    
+
     this.screen.key(['tab'], () => {
       const focused = this.screen.focused;
       if (focused === this.dirList) this.fileList.focus();
@@ -279,18 +411,24 @@ class CommanderUI {
       this.updatePaneLabels();
     });
 
+    this.screen.on('resize', () => {
+      this.renderFileHeader();
+      this.renderFileList();
+    });
+
     this.screen.on('keypress', (ch, key) => {
       if (this.confirmPopup || this.helpPopup) return;
       if (openFocusedMacro(ch, key)) {
         return;
       }
-      if (key && key.meta && !isNaN(key.name) && key.name !== '1') {
-        const id = parseInt(key.name);
+      const macOptId = ch && MAC_OPT_KEYS[ch];
+      if ((key && key.meta && !isNaN(key.name) && key.name !== '1') || macOptId) {
+        const id = macOptId || parseInt(key.name);
         if (id >= 2 && id <= 9) {
           let selection = '';
           if (this.screen.focused === this.fileList) {
-            const item = this.fileList.getItem(this.fileList.selected);
-            if (item) selection = `@"${path.join(this.cwd, item.getText().trim())}"`;
+            const entry = this.fileEntries[this.fileList.selected];
+            if (entry) selection = `@"${path.join(this.cwd, entry.name)}"`;
           } else {
             selection = `@"${this.cwd}"`;
           }
@@ -328,12 +466,42 @@ class CommanderUI {
       }
     });
 
-    this.fileList.on('select', (item) => {
-      if (!item) return;
-      const fullPath = path.join(this.cwd, item.getText().trim());
+    this.fileList.on('select', (item, index) => {
+      const entry = this.fileEntries[index];
+      if (!entry) return;
+      const fullPath = path.join(this.cwd, entry.name);
       this.saveSettings();
       this.screen.destroy();
       this.onSelect(fullPath);
+    });
+
+    this.screen.key(['o', 'O'], () => {
+      if (this.screen.focused !== this.fileList) return;
+      if (this.confirmPopup || this.helpPopup || this.editingMacro) return;
+      const entry = this.fileEntries[this.fileList.selected];
+      if (!entry) return;
+      openInExplorer(path.join(this.cwd, entry.name));
+    });
+
+    this.screen.key(['n', 'N'], () => {
+      if (this.screen.focused !== this.fileList) return;
+      if (this.confirmPopup || this.helpPopup || this.editingMacro) return;
+      this.setFileSort('name');
+    });
+    this.screen.key(['s', 'S'], () => {
+      if (this.screen.focused !== this.fileList) return;
+      if (this.confirmPopup || this.helpPopup || this.editingMacro) return;
+      this.setFileSort('size');
+    });
+    this.screen.key(['c', 'C'], () => {
+      if (this.screen.focused !== this.fileList) return;
+      if (this.confirmPopup || this.helpPopup || this.editingMacro) return;
+      this.setFileSort('cre');
+    });
+    this.screen.key(['u', 'U'], () => {
+      if (this.screen.focused !== this.fileList) return;
+      if (this.confirmPopup || this.helpPopup || this.editingMacro) return;
+      this.setFileSort('upd');
     });
 
     this.screen.key(['f2'], () => {
@@ -359,7 +527,7 @@ class CommanderUI {
       top: 'center',
       left: 'center',
       width: '90%',
-      height: 19,
+      height: 22,
       border: 'line',
       label: ' Help ',
       tags: true,
@@ -374,8 +542,13 @@ class CommanderUI {
         '',
         '{bold}Files and Favorites{/bold}',
         '  Enter on a file inserts @"path" into the wrapped CLI.',
+        '  O: open file in Finder/Explorer without closing the Commander.',
         '  F2 toggles the current directory as a favorite.',
         '  I toggles the 🫡 indicator in the terminal title bar.',
+        '',
+        '{bold}File Sorting (when file pane is focused){/bold}',
+        '  N: sort by name   S: sort by size   C: sort by creation   U: sort by updated',
+        '  Press the same key again to toggle ascending/descending order.',
         '',
         '{bold}Macros{/bold}',
         `  ${MOD_KEY}+2..9 runs macros. In commander, ${MOD_KEY}+2..9 stores the selected path or directory.`,
@@ -687,13 +860,16 @@ class CommanderUI {
     const inactive = 'gray';
     this.dirList.style.border.fg = (focused === this.dirList) ? active : inactive;
     this.favList.style.border.fg = (focused === this.favList) ? active : inactive;
-    this.fileList.style.border.fg = (focused === this.fileList) ? active : inactive;
+    this.filePane.style.border.fg = (focused === this.fileList) ? active : inactive;
     this.macroPane.style.border.fg = (focused === this.macroList) ? active : inactive;
 
     this.dirList.setLabel(focused === this.dirList ? ' >>> Directories (D) <<< ' : ' Directories (D) ');
     this.favList.setLabel(focused === this.favList ? ' >>> Favorites (F) <<< ' : ' Favorites (F) ');
-    this.fileList.setLabel(focused === this.fileList ? ' >>> Files (Tab) <<< ' : ' Files (Tab) ');
+    this.filePane.setLabel(focused === this.fileList ? ' >>> Files (Tab) <<< ' : ' Files (Tab) ');
     this.macroPane.setLabel(focused === this.macroList ? ' >>> Macros (M) - Enter to Edit <<< ' : ' Macros (M) ');
+    this.fileFooter.setContent(focused === this.fileList
+      ? ` {bold}N{/bold}:Name  {bold}S{/bold}:Size  {bold}C{/bold}:CRE  {bold}U{/bold}:UPD  {bold}O{/bold}:Open`
+      : '');
     this.screen.render();
   }
 
@@ -701,10 +877,25 @@ class CommanderUI {
     try {
       const entries = fs.readdirSync(this.cwd, { withFileTypes: true });
       this.dirList.setItems(['..', ...entries.filter(e => e.isDirectory()).map(e => e.name)]);
-      this.fileList.setItems(entries.filter(e => e.isFile()).map(e => e.name));
+
+      const fileEntries = entries
+        .filter(e => e.isFile())
+        .map(e => {
+          try {
+            const stat = fs.statSync(path.join(this.cwd, e.name));
+            return { name: e.name, size: stat.size, birthtime: stat.birthtime, mtime: stat.mtime };
+          } catch (err) {
+            return { name: e.name, size: 0, birthtime: new Date(0), mtime: new Date(0) };
+          }
+        });
+
+      this.fileEntries = this.sortFileEntries(fileEntries);
+      this.renderFileList();
+      this.renderFileHeader();
       this.updatePaneLabels();
     } catch (e) {
       this.dirList.setItems(['.. (Error)']);
+      this.fileEntries = [];
       this.screen.render();
     }
   }

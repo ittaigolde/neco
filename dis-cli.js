@@ -9,7 +9,7 @@ const CommanderUI = require('./src/commander-ui');
 const SETTINGS_FILE = path.join(os.homedir(), '.dis-cli-settings.json');
 const INVOCATION_CWD = process.cwd();
 const MOD_KEY = process.platform === 'win32' ? 'ALT' : 'OPT';
-const HOTKEYS = ['\x1b1', '\x1b[49;2;49;1;2;1_'];
+const HOTKEYS = ['\x1b1', '\x1b[49;2;49;1;2;1_', '¡'];
 const ALT_SCREEN_ENTER = '\x1b[?1049h';
 const ALT_SCREEN_EXIT = '\x1b[?1049l';
 const DISABLE_WIN32_INPUT = '\x1b[?9001l';
@@ -49,14 +49,14 @@ if (rawCommand === '--help' || rawCommand === '-h') {
 }
 
 const MACRO_KEYS = {
-  '\x1b2': 2, '\x1b[50;3;50;1;2;1_': 2,
-  '\x1b3': 3, '\x1b[51;4;51;1;2;1_': 3,
-  '\x1b4': 4, '\x1b[52;5;52;1;2;1_': 4,
-  '\x1b5': 5, '\x1b[53;6;53;1;2;1_': 5,
-  '\x1b6': 6, '\x1b[54;7;54;1;2;1_': 6,
-  '\x1b7': 7, '\x1b[55;8;55;1;2;1_': 7,
-  '\x1b8': 8, '\x1b[56;9;56;1;2;1_': 8,
-  '\x1b9': 9, '\x1b[57;10;57;1;2;1_': 9
+  '\x1b2': 2, '\x1b[50;3;50;1;2;1_': 2, '™': 2,
+  '\x1b3': 3, '\x1b[51;4;51;1;2;1_': 3, '£': 3,
+  '\x1b4': 4, '\x1b[52;5;52;1;2;1_': 4, '¢': 4,
+  '\x1b5': 5, '\x1b[53;6;53;1;2;1_': 5, '∞': 5,
+  '\x1b6': 6, '\x1b[54;7;54;1;2;1_': 6, '§': 6,
+  '\x1b7': 7, '\x1b[55;8;55;1;2;1_': 7, '¶': 7,
+  '\x1b8': 8, '\x1b[56;9;56;1;2;1_': 8, '•': 8,
+  '\x1b9': 9, '\x1b[57;10;57;1;2;1_': 9, 'ª': 9
 };
 
 const TOKEN_MAP = {
