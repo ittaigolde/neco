@@ -216,7 +216,7 @@ class CommanderUI {
       width: '100%-2',
       height: 1,
       tags: true,
-      style: { fg: 'gray' }
+      style: { fg: 'white' }
     });
 
     this.macroPane = blessed.box({
