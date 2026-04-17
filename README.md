@@ -9,7 +9,9 @@
       STANDING BY, SIR.
 ```
 
-NECO wraps any CLI with a file explorer and hotkey macros. You run your tool inside it, and it stays out of your way until you need it.
+NECO wraps any CLI with a file explorer, file viewer, and hotkey macros. You run your tool inside it, and it stays out of your way until you need it.
+
+If you ever used Norton Commander — you know.
 
 ---
 
@@ -19,20 +21,17 @@ Modern CLI tools — AI assistants, code generators, dev servers — often need 
 
 NECO intercepts your terminal input, listens for a hotkey, and overlays a file browser on top of whatever is running. You pick a file, it inserts the path at your cursor, and the overlay disappears. The underlying tool never knew anything happened.
 
-As a secondary trick, NECO lets you record macros — sequences of keystrokes including special keys, timing, and even calls to other macros — and replay them with a single key combination.
+It also lets you preview files (text or hex), record macros, and configure how paths are formatted — all from inside the overlay.
 
 ---
 
 ## Installation
 
 ```bash
-git clone <repo>
-cd neco
-npm install
-npm link        # makes `neco` available globally
+npm install -g @ittaigolde/neco
 ```
 
-Requires Node.js. Uses `node-pty` for PTY wrapping and `blessed` for the TUI overlay.
+Requires Node.js 18+. Uses `node-pty` (native module — prebuilt binaries available for most platforms).
 
 ---
 
@@ -49,7 +48,7 @@ neco npm run dev          # works with anything
 neco                      # wraps your default shell ($SHELL)
 ```
 
-NECO spawns the command in a PTY, proxies all input and output, and listens for its hotkeys. From the perspective of the wrapped tool, it is running in a normal terminal. From your perspective, you have a file browser and macros.
+NECO spawns the command in a PTY, proxies all input and output, and listens for its hotkeys. From the perspective of the wrapped tool, it is running in a normal terminal. From your perspective, you have a file browser, a file viewer, and macros.
 
 ---
 
@@ -89,11 +88,14 @@ Press `Opt+1` to open the overlay. Press `Esc` or `q` to close it.
 
 ### Navigation
 
-- `D` / `F` / `M` — jump to Directories, Favorites, or Macros pane
-- `Tab` — cycle through panes
+- `D` / `F` — jump to Directories or Favorites pane
+- `m` — jump to Macros pane (when visible)
+- `Tab` / `Shift+Tab` — cycle through panes forward / backward
 - Arrow keys / `j` `k` — move selection
-- `Enter` on a file — inserts `@"full/path/to/file"` into the wrapped CLI and closes the overlay
+- `Enter` on a file — inserts the path into the wrapped CLI and closes the overlay
 - `Enter` on a directory — navigates into it
+
+Commander remembers your last navigated directory and focused pane between sessions.
 
 ### File pane
 
@@ -102,14 +104,46 @@ Files are shown with size (B/K/M/G) and dates. When the file pane is focused:
 - `N` / `S` / `C` / `U` — sort by name, size, creation date, or updated date
 - Press the same key again to toggle ascending/descending
 - `O` — open the file in Finder (macOS), Explorer (Windows), or your file manager (Linux) without closing Commander
+- `F3` — open the file in the built-in viewer
 
 Sort preference persists between sessions.
+
+### File viewer (F3)
+
+Press `F3` on a selected file to view it full-screen.
+
+- **Text files** (`.js`, `.md`, `.json`, `.py`, and many more) — displayed as-is with scroll support
+- **Binary files** — displayed in hex view (offset | hex bytes | ASCII), like a classic hex editor
+
+Inside the viewer:
+- `↑` / `↓` / `PgUp` / `PgDn` — scroll
+- `Ctrl+F` — reactive search (highlights matches as you type)
+- `n` / `b` — next / previous match (wraps around)
+- `Esc` — close viewer
+
+The list of text file extensions is stored in `~/.dis-cli-settings.json` and can be edited.
+
+### Path format
+
+Press `P` to cycle the path insertion format:
+
+| Format | Output |
+|--------|--------|
+| `@"$PATH"` | `@"/Users/you/file.txt"` (default, for Claude CLI) |
+| `"$PATH"` | `"/Users/you/file.txt"` |
+| `$PATH` | `/Users/you/file.txt` |
+
+The format applies to both file selection and macro path assignment. Persists between sessions.
 
 ### Favorites
 
 `F2` toggles the current directory as a favorite. Useful for projects you navigate to often.
 
-### 🫡 Indicator
+### Macro pane
+
+Press `M` to show or hide the macros pane. When hidden, macros still work via `Opt+2..9` — only the UI is toggled. Visibility persists between sessions.
+
+### Indicator
 
 Press `I` to toggle a 🫡 prefix in your terminal tab/window title while NECO is running. Helps when you have many terminal tabs open and forget which one has NECO in it. On by default. State persists.
 
@@ -121,7 +155,7 @@ A macro is a sequence of text and special tokens assigned to `Opt+2` through `Op
 
 ### Setting a macro
 
-Inside Commander, navigate to a file or directory and press `Opt+2..9` — this assigns `@"path"` to that slot. Or go to the Macros pane and press `Enter` to edit one directly.
+Inside Commander, navigate to a file or directory and press `Opt+2..9` — this assigns the path (in your current path format) to that slot. Or go to the Macros pane and press `Enter` to edit one directly.
 
 ### Macro syntax
 
@@ -166,6 +200,20 @@ cd ~/projects/myapp<enter>claude --resume<enter>
 
 ---
 
+## Settings
+
+All settings are stored in `~/.dis-cli-settings.json` and can be edited directly:
+
+- `favorites` — bookmarked directories
+- `macros` — macro definitions (keyed by slot number)
+- `pathFormat` — path insertion template (`@"$PATH"`, `"$PATH"`, or `$PATH`)
+- `showMacros` — macro pane visibility
+- `showIndicator` — terminal title indicator
+- `fileSort` — column and direction for file sorting
+- `textExtensions` — file extensions treated as text in the viewer
+
+---
+
 ## Platform notes
 
 - **macOS** — Full support. Works with both "Option as Meta" and "Option as character" terminal configurations.
@@ -180,7 +228,11 @@ NECO uses `node-pty` to spawn the wrapped command in a pseudoterminal, which mea
 
 Hotkeys are intercepted by watching raw stdin before it reaches the PTY. The wrapped process never sees `Opt+1` — it only sees what NECO decides to forward.
 
-Settings (favorites, macros, sort preferences, indicator state) are stored in `~/.dis-cli-settings.json`.
+---
+
+## License
+
+MIT
 
 ---
 
