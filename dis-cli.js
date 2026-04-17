@@ -242,7 +242,7 @@ setTimeout(async () => {
     process.stdout.write(ALT_SCREEN_ENTER);
 
     new CommanderUI(
-      (selectedPath) => closeMenu(() => ptyProcess.write(`@"${selectedPath}"`)),
+      (selectedPath) => closeMenu(() => ptyProcess.write(selectedPath)),
       () => closeMenu(),
       INVOCATION_CWD
     );

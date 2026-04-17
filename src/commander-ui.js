@@ -49,12 +49,15 @@ class CommanderUI {
     this.onCancel = onCancel;
 
     const settings = this.loadSettings();
-    this.cwd = (invocationCwd && fs.existsSync(invocationCwd)) ? invocationCwd : process.cwd();
+    this.cwd = (settings.lastCwd && fs.existsSync(settings.lastCwd)) ? settings.lastCwd
+      : (invocationCwd && fs.existsSync(invocationCwd)) ? invocationCwd
+      : process.cwd();
     this.favorites = settings.favorites || this.getDefaultFavorites();
     this.lastActivePane = settings.lastActivePane || 'dir';
     this.macros = settings.macros || {};
     this.showIndicator = settings.showIndicator !== undefined ? settings.showIndicator : true;
     this.fileSort = settings.fileSort || { col: 'name', dir: 'asc' };
+    this.pathFormat = settings.pathFormat || '@"$PATH"';
     this.fileEntries = [];
     this.editingMacro = false;
     this._closingEditor = false;
@@ -80,9 +83,7 @@ class CommanderUI {
     this.updateFavoritesList();
     this.updateMacroDisplay();
 
-    if (this.lastActivePane === 'fav') this.favList.focus();
-    else if (this.lastActivePane === 'macro') this.macroList.focus();
-    else this.dirList.focus();
+    this.focusPane(this.lastActivePane);
 
     this.updatePaneLabels();
     this.updateFooter();
@@ -99,12 +100,33 @@ class CommanderUI {
     const settings = {
       lastCwd: this.cwd,
       favorites: this.favorites,
-      lastActivePane: (this.screen.focused === this.favList) ? 'fav' : (this.screen.focused === this.macroList ? 'macro' : 'dir'),
+      lastActivePane: this.getFocusedPaneName(),
       macros: this.macros,
       showIndicator: this.showIndicator,
-      fileSort: this.fileSort
+      fileSort: this.fileSort,
+      pathFormat: this.pathFormat
     };
     fs.writeFileSync(SETTINGS_FILE, JSON.stringify(settings, null, 2));
+  }
+
+  getFocusedPaneName() {
+    const focused = this.screen.focused;
+    if (focused === this.favList) return 'fav';
+    if (focused === this.macroList) return 'macro';
+    if (focused === this.fileList) return 'file';
+    return 'dir';
+  }
+
+  focusPane(name) {
+    if (name === 'fav') this.favList.focus();
+    else if (name === 'macro') this.macroList.focus();
+    else if (name === 'file') this.fileList.focus();
+    else this.dirList.focus();
+  }
+
+  switchToPane(name) {
+    this.focusPane(name);
+    this.updatePaneLabels();
   }
 
   getDefaultFavorites() {
@@ -185,7 +207,7 @@ class CommanderUI {
       height: '100%',
       label: ' Files (Tab) ',
       border: { type: 'line' },
-      style: { border: { fg: 'gray' } }
+      style: { border: { fg: 'white' } }
     });
 
     this.fileHeader = blessed.box({
@@ -323,7 +345,7 @@ class CommanderUI {
   updateFooter() {
     const ind = this.showIndicator ? '{green-fg}on{/green-fg}' : '{red-fg}off{/red-fg}';
     this.footer.setContent(
-      ` {bold}F1{/bold}: Help | {bold}F2{/bold}: Fav | {bold}${MOD_KEY}+2-9{/bold}: Set Path | {bold}Enter{/bold}: Edit | {bold}I{/bold}: Indicator [${ind}] | {bold}Esc{/bold}: Cancel`
+      ` {bold}F1{/bold}: Help | {bold}F2{/bold}: Fav | {bold}P{/bold}: Format [${this.pathFormat}] | {bold}I{/bold}: Indicator [${ind}] | {bold}Esc{/bold}: Cancel`
     );
     this.screen.render();
   }
@@ -379,32 +401,36 @@ class CommanderUI {
     });
 
     this.screen.key(['f1'], () => this.showHelp());
-    this.screen.key(['i', 'I'], () => {
+    this.screen.key(['S-i'], () => {
       if (this.editingMacro || this.helpPopup || this.confirmPopup) return;
       this.showIndicator = !this.showIndicator;
       this.saveSettings();
       this.updateFooter();
     });
-    this.screen.key(['d', 'D'], () => {
-      this.dirList.focus();
-      this.updatePaneLabels();
+    this.screen.key(['S-p'], () => {
+      if (this.editingMacro || this.helpPopup || this.confirmPopup) return;
+      const presets = ['@"$PATH"', '"$PATH"', '$PATH'];
+      const idx = presets.indexOf(this.pathFormat);
+      this.pathFormat = presets[(idx + 1) % presets.length];
+      this.saveSettings();
+      this.updateFooter();
     });
-    this.screen.key(['f', 'F'], () => {
-      this.favList.focus();
-      this.updatePaneLabels();
-    });
-    this.screen.key(['m', 'M'], () => {
-      this.macroList.focus();
-      this.updatePaneLabels();
+    this.screen.key(['d', 'D'], () => this.switchToPane('dir'));
+    this.screen.key(['f', 'F'], () => this.switchToPane('fav'));
+    this.screen.key(['m', 'M'], () => this.switchToPane('macro'));
+
+    const paneOrder = ['dir', 'file', 'macro', 'fav'];
+
+    this.screen.key(['S-tab'], () => {
+      const current = this.getFocusedPaneName();
+      const prev = paneOrder[(paneOrder.indexOf(current) - 1 + paneOrder.length) % paneOrder.length];
+      this.switchToPane(prev);
     });
 
     this.screen.key(['tab'], () => {
-      const focused = this.screen.focused;
-      if (focused === this.dirList) this.fileList.focus();
-      else if (focused === this.fileList) this.macroList.focus();
-      else if (focused === this.macroList) this.favList.focus();
-      else this.dirList.focus();
-      this.updatePaneLabels();
+      const current = this.getFocusedPaneName();
+      const next = paneOrder[(paneOrder.indexOf(current) + 1) % paneOrder.length];
+      this.switchToPane(next);
     });
 
     this.screen.on('focus', () => {
@@ -428,9 +454,9 @@ class CommanderUI {
           let selection = '';
           if (this.screen.focused === this.fileList) {
             const entry = this.fileEntries[this.fileList.selected];
-            if (entry) selection = `@"${path.join(this.cwd, entry.name)}"`;
+            if (entry) selection = this.pathFormat.replace('$PATH', path.join(this.cwd, entry.name));
           } else {
-            selection = `@"${this.cwd}"`;
+            selection = this.pathFormat.replace('$PATH', this.cwd);
           }
           if (selection) {
             this.assignMacro(id, selection);
@@ -460,8 +486,7 @@ class CommanderUI {
       if (fs.existsSync(favPath)) {
         this.cwd = favPath;
         this.updateDirectoryList();
-        this.fileList.focus();
-        this.updatePaneLabels();
+        this.switchToPane('file');
         this.saveSettings();
       }
     });
@@ -472,7 +497,7 @@ class CommanderUI {
       const fullPath = path.join(this.cwd, entry.name);
       this.saveSettings();
       this.screen.destroy();
-      this.onSelect(fullPath);
+      this.onSelect(this.pathFormat.replace('$PATH', fullPath));
     });
 
     this.screen.key(['o', 'O'], () => {
@@ -857,7 +882,7 @@ class CommanderUI {
   updatePaneLabels() {
     const focused = this.screen.focused;
     const active = 'yellow';
-    const inactive = 'gray';
+    const inactive = 'white';
     this.dirList.style.border.fg = (focused === this.dirList) ? active : inactive;
     this.favList.style.border.fg = (focused === this.favList) ? active : inactive;
     this.filePane.style.border.fg = (focused === this.fileList) ? active : inactive;
