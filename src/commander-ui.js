@@ -58,6 +58,7 @@ class CommanderUI {
     this.showIndicator = settings.showIndicator !== undefined ? settings.showIndicator : true;
     this.fileSort = settings.fileSort || { col: 'name', dir: 'asc' };
     this.pathFormat = settings.pathFormat || '@"$PATH"';
+    this.showMacros = settings.showMacros !== undefined ? settings.showMacros : true;
     this.fileEntries = [];
     this.editingMacro = false;
     this._closingEditor = false;
@@ -82,6 +83,7 @@ class CommanderUI {
     this.updateDirectoryList();
     this.updateFavoritesList();
     this.updateMacroDisplay();
+    this.applyMacroVisibility();
 
     this.focusPane(this.lastActivePane);
 
@@ -104,7 +106,8 @@ class CommanderUI {
       macros: this.macros,
       showIndicator: this.showIndicator,
       fileSort: this.fileSort,
-      pathFormat: this.pathFormat
+      pathFormat: this.pathFormat,
+      showMacros: this.showMacros
     };
     fs.writeFileSync(SETTINGS_FILE, JSON.stringify(settings, null, 2));
   }
@@ -127,6 +130,22 @@ class CommanderUI {
   switchToPane(name) {
     this.focusPane(name);
     this.updatePaneLabels();
+  }
+
+  getPaneOrder() {
+    return this.showMacros ? ['dir', 'file', 'macro', 'fav'] : ['dir', 'file', 'fav'];
+  }
+
+  applyMacroVisibility() {
+    if (this.showMacros) {
+      this.macroPane.show();
+      this.mainContainer.height = '60%';
+    } else {
+      if (this.getFocusedPaneName() === 'macro') this.switchToPane('dir');
+      this.macroPane.hide();
+      this.mainContainer.height = '100%-1';
+    }
+    this.screen.render();
   }
 
   getDefaultFavorites() {
@@ -344,8 +363,9 @@ class CommanderUI {
 
   updateFooter() {
     const ind = this.showIndicator ? '{green-fg}on{/green-fg}' : '{red-fg}off{/red-fg}';
+    const mac = this.showMacros ? '{green-fg}show{/green-fg}' : '{red-fg}hide{/red-fg}';
     this.footer.setContent(
-      ` {bold}F1{/bold}: Help | {bold}F2{/bold}: Fav | {bold}P{/bold}: Format [${this.pathFormat}] | {bold}I{/bold}: Indicator [${ind}] | {bold}Esc{/bold}: Cancel`
+      ` {bold}F1{/bold}: Help | {bold}F2{/bold}: Fav | {bold}P{/bold}: Format [${this.pathFormat}] | {bold}M{/bold}: Macros [${mac}] | {bold}I{/bold}: Indicator [${ind}] | {bold}Esc{/bold}: Cancel`
     );
     this.screen.render();
   }
@@ -417,19 +437,28 @@ class CommanderUI {
     });
     this.screen.key(['d', 'D'], () => this.switchToPane('dir'));
     this.screen.key(['f', 'F'], () => this.switchToPane('fav'));
-    this.screen.key(['m', 'M'], () => this.switchToPane('macro'));
-
-    const paneOrder = ['dir', 'file', 'macro', 'fav'];
+    this.screen.key(['S-m'], () => {
+      if (this.editingMacro || this.helpPopup || this.confirmPopup) return;
+      this.showMacros = !this.showMacros;
+      this.saveSettings();
+      this.applyMacroVisibility();
+    });
+    this.screen.key(['m'], () => {
+      if (this.editingMacro || this.helpPopup || this.confirmPopup) return;
+      if (this.showMacros) this.switchToPane('macro');
+    });
 
     this.screen.key(['S-tab'], () => {
+      const order = this.getPaneOrder();
       const current = this.getFocusedPaneName();
-      const prev = paneOrder[(paneOrder.indexOf(current) - 1 + paneOrder.length) % paneOrder.length];
+      const prev = order[(order.indexOf(current) - 1 + order.length) % order.length];
       this.switchToPane(prev);
     });
 
     this.screen.key(['tab'], () => {
+      const order = this.getPaneOrder();
       const current = this.getFocusedPaneName();
-      const next = paneOrder[(paneOrder.indexOf(current) + 1) % paneOrder.length];
+      const next = order[(order.indexOf(current) + 1) % order.length];
       this.switchToPane(next);
     });
 
