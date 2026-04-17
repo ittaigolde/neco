@@ -168,6 +168,27 @@ class CommanderUI {
     return ['makefile', 'dockerfile', '.gitignore', '.editorconfig', 'license', 'readme'].includes(base);
   }
 
+  formatHex(buf) {
+    const lines = [];
+    const bytesPerLine = 16;
+    for (let offset = 0; offset < buf.length; offset += bytesPerLine) {
+      const slice = buf.slice(offset, offset + bytesPerLine);
+      const addr = offset.toString(16).padStart(8, '0');
+      const hexParts = [];
+      for (let i = 0; i < bytesPerLine; i++) {
+        if (i < slice.length) {
+          hexParts.push(slice[i].toString(16).padStart(2, '0'));
+        } else {
+          hexParts.push('  ');
+        }
+      }
+      const hex = hexParts.slice(0, 8).join(' ') + '  ' + hexParts.slice(8).join(' ');
+      const ascii = Array.from(slice).map(b => (b >= 0x20 && b <= 0x7e) ? String.fromCharCode(b) : '.').join('');
+      lines.push(`${addr}  ${hex}  ${ascii}`);
+    }
+    return lines.join('\n');
+  }
+
   showFileViewer(fullPath) {
     if (this.viewerPopup) return;
 
@@ -180,14 +201,16 @@ class CommanderUI {
       return;
     }
 
-    if (!this.isTextFile(filename)) {
-      // hex viewer will go here later
-      this.showViewerMessage('Binary file — hex viewer coming soon.');
-      return;
-    }
-
     let content;
-    try { content = fs.readFileSync(fullPath, 'utf8'); } catch (e) { return; }
+    if (!this.isTextFile(filename)) {
+      let buf;
+      try { buf = fs.readFileSync(fullPath); } catch (e) { return; }
+      content = this.formatHex(buf);
+      this.viewerIsHex = true;
+    } else {
+      try { content = fs.readFileSync(fullPath, 'utf8'); } catch (e) { return; }
+      this.viewerIsHex = false;
+    }
 
     const previousFocus = this.screen.focused;
 
@@ -268,6 +291,7 @@ class CommanderUI {
     this.viewerFooter = null;
     this.viewerSearch = null;
     this.viewerRawContent = null;
+    this.viewerIsHex = false;
     this.viewerEscapedContent = null;
     if (previousFocus && !previousFocus.detached) previousFocus.focus();
     this.screen.render();
