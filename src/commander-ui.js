@@ -8,6 +8,16 @@ const SETTINGS_FILE = path.join(os.homedir(), '.dis-cli-settings.json');
 const MOD_KEY = process.platform === 'win32' ? 'Alt' : 'Opt';
 // macOS Option+2..9 in terminals with Option key set to Normal (not Meta/ESC)
 const MAC_OPT_KEYS = { '™': 2, '£': 3, '¢': 4, '∞': 5, '§': 6, '¶': 7, '•': 8, 'ª': 9 };
+const DEFAULT_TEXT_EXTENSIONS = [
+  '.txt', '.md', '.mdx', '.js', '.ts', '.jsx', '.tsx', '.json', '.yml', '.yaml',
+  '.xml', '.html', '.css', '.scss', '.sh', '.bash', '.zsh', '.py', '.rb', '.go',
+  '.rs', '.c', '.cpp', '.h', '.java', '.toml', '.ini', '.cfg', '.conf', '.env',
+  '.log', '.csv', '.sql', '.graphql', '.vue', '.svelte', '.astro', '.lock',
+  '.mjs', '.cjs', '.bat', '.cmd', '.ps1', '.php', '.pl', '.swift', '.kt',
+  '.gradle', '.makefile', '.dockerfile', '.gitignore', '.editorconfig'
+];
+const MAX_VIEW_SIZE = 1024 * 1024; // 1MB
+
 const VALID_MACRO_TOKENS = new Set([
   '<enter>', '<tab>', '<esc>',
   '<up>', '<down>', '<left>', '<right>',
@@ -59,11 +69,13 @@ class CommanderUI {
     this.fileSort = settings.fileSort || { col: 'name', dir: 'asc' };
     this.pathFormat = settings.pathFormat || '@"$PATH"';
     this.showMacros = settings.showMacros !== undefined ? settings.showMacros : true;
+    this.textExtensions = new Set(settings.textExtensions || DEFAULT_TEXT_EXTENSIONS);
     this.fileEntries = [];
     this.editingMacro = false;
     this._closingEditor = false;
     this.helpPopup = null;
     this.confirmPopup = null;
+    this.viewerPopup = null;
 
     this.screen = blessed.screen({
       smartCSR: true,
@@ -107,7 +119,8 @@ class CommanderUI {
       showIndicator: this.showIndicator,
       fileSort: this.fileSort,
       pathFormat: this.pathFormat,
-      showMacros: this.showMacros
+      showMacros: this.showMacros,
+      textExtensions: [...this.textExtensions]
     };
     fs.writeFileSync(SETTINGS_FILE, JSON.stringify(settings, null, 2));
   }
@@ -146,6 +159,272 @@ class CommanderUI {
       this.mainContainer.height = '100%-1';
     }
     this.screen.render();
+  }
+
+  isTextFile(filename) {
+    const ext = path.extname(filename).toLowerCase();
+    if (this.textExtensions.has(ext)) return true;
+    const base = path.basename(filename).toLowerCase();
+    return ['makefile', 'dockerfile', '.gitignore', '.editorconfig', 'license', 'readme'].includes(base);
+  }
+
+  showFileViewer(fullPath) {
+    if (this.viewerPopup) return;
+
+    const filename = path.basename(fullPath);
+    let stat;
+    try { stat = fs.statSync(fullPath); } catch (e) { return; }
+
+    if (stat.size > MAX_VIEW_SIZE) {
+      this.showViewerMessage(`File too large to view (${formatSize(stat.size)}). Max: 1M`);
+      return;
+    }
+
+    if (!this.isTextFile(filename)) {
+      // hex viewer will go here later
+      this.showViewerMessage('Binary file — hex viewer coming soon.');
+      return;
+    }
+
+    let content;
+    try { content = fs.readFileSync(fullPath, 'utf8'); } catch (e) { return; }
+
+    const previousFocus = this.screen.focused;
+
+    this.viewerPopup = blessed.box({
+      parent: this.screen,
+      top: 0,
+      left: 0,
+      width: '100%',
+      height: '100%-1',
+      border: 'line',
+      label: ` File Viewer: ${filename} `,
+      tags: true,
+      style: { border: { fg: 'cyan' } }
+    });
+
+    this.viewerContent = blessed.box({
+      parent: this.viewerPopup,
+      top: 0,
+      left: 0,
+      width: '100%-2',
+      height: '100%-4',
+      scrollable: true,
+      alwaysScroll: true,
+      keys: true,
+      vi: true,
+      mouse: true,
+      tags: true,
+      scrollbar: { ch: ' ', style: { bg: 'cyan' } },
+      content: ''
+    });
+
+    this.viewerFooter = blessed.box({
+      parent: this.viewerPopup,
+      bottom: 0,
+      left: 0,
+      width: '100%-2',
+      height: 1,
+      tags: true,
+      style: { fg: 'white' },
+      content: ' {bold}↑/↓/PgUp/PgDn{/bold}: scroll | {bold}Ctrl+F{/bold}: find | {bold}Esc/q{/bold}: close'
+    });
+
+    this.viewerPopup._previousFocus = previousFocus;
+    this.viewerSearch = null;
+    this.viewerSearchTerm = '';
+    this.viewerMatches = [];
+    this.viewerMatchIndex = -1;
+    this.viewerRawContent = content;
+    this.viewerEscapedContent = content.replace(/[{}]/g, (m) => m === '{' ? '{open}' : '{close}');
+    this.viewerContent.setContent(this.viewerEscapedContent);
+
+    this.viewerContent.focus();
+    this.screen.render();
+  }
+
+  showViewerMessage(msg) {
+    const popup = blessed.box({
+      parent: this.screen,
+      top: 'center',
+      left: 'center',
+      width: msg.length + 6,
+      height: 5,
+      border: 'line',
+      tags: true,
+      style: { border: { fg: 'red' } },
+      content: `\n ${msg}`
+    });
+    this.screen.render();
+    setTimeout(() => { popup.destroy(); this.screen.render(); }, 2000);
+  }
+
+  closeFileViewer() {
+    if (!this.viewerPopup) return;
+    const previousFocus = this.viewerPopup._previousFocus;
+    this.viewerPopup.destroy();
+    this.viewerPopup = null;
+    this.viewerContent = null;
+    this.viewerFooter = null;
+    this.viewerSearch = null;
+    this.viewerRawContent = null;
+    this.viewerEscapedContent = null;
+    if (previousFocus && !previousFocus.detached) previousFocus.focus();
+    this.screen.render();
+  }
+
+  openViewerSearch() {
+    if (!this.viewerPopup || this.viewerSearch) return;
+
+    this.viewerSearch = blessed.box({
+      parent: this.viewerPopup,
+      bottom: 1,
+      left: 0,
+      width: '100%-2',
+      height: 1,
+      tags: true
+    });
+
+    let value = this.viewerSearchTerm || '';
+    let cursor = value.length;
+
+    const escapeTags = (text) => text.replace(/[{}]/g, (m) => m === '{' ? '{open}' : '{close}');
+
+    const renderInput = () => {
+      const before = value.slice(0, cursor);
+      const current = value[cursor] || ' ';
+      const after = value.slice(cursor + 1);
+      this.viewerSearch.setContent(` Find: ${escapeTags(before)}{inverse}${escapeTags(current)}{/inverse}${escapeTags(after)}`);
+      this.screen.render();
+    };
+
+    const closeSearch = () => {
+      if (this.viewerSearch) {
+        this.screen.program.input.removeListener('data', onRawSearchData);
+        this.viewerSearch.destroy();
+        this.viewerSearch = null;
+        this.screen.program.hideCursor();
+        if (this.viewerContent) this.viewerContent.focus();
+        this.screen.render();
+      }
+    };
+
+    const updateSearch = () => {
+      this.viewerSearchTerm = value;
+      this.viewerMatches = [];
+      this.viewerMatchIndex = -1;
+      if (!value || !this.viewerRawContent) {
+        this.viewerContent.setContent(this.viewerEscapedContent || '');
+        this.updateViewerSearchFooter();
+        this.screen.render();
+        return;
+      }
+
+      const lines = this.viewerRawContent.split('\n');
+      const term = value.toLowerCase();
+      for (let i = 0; i < lines.length; i++) {
+        if (lines[i].toLowerCase().includes(term)) {
+          this.viewerMatches.push(i);
+        }
+      }
+
+      if (this.viewerMatches.length > 0) {
+        this.viewerMatchIndex = 0;
+        this.scrollToMatch();
+      }
+      this.highlightMatches();
+    };
+
+    const onRawSearchData = (data) => {
+      const text = data.toString('utf8');
+      if (text === '\r' || text === '\n') { closeSearch(); return; }
+      if (text === '\x1b') {
+        this.viewerSearchTerm = '';
+        this.viewerMatches = [];
+        this.viewerMatchIndex = -1;
+        this.viewerContent.setContent(this.viewerEscapedContent || '');
+        this.updateViewerSearchFooter();
+        closeSearch();
+        return;
+      }
+      if (text === '\x7f' || text === '\b') {
+        if (cursor > 0) { value = value.slice(0, cursor - 1) + value.slice(cursor); cursor--; }
+      } else if (text >= ' ' && text.length === 1) {
+        value = value.slice(0, cursor) + text + value.slice(cursor);
+        cursor++;
+      }
+      renderInput();
+      updateSearch();
+    };
+
+    this.screen.program.input.on('data', onRawSearchData);
+    renderInput();
+  }
+
+  scrollToMatch() {
+    if (!this.viewerContent || this.viewerMatches.length === 0) return;
+    const line = this.viewerMatches[this.viewerMatchIndex];
+    this.viewerContent.scrollTo(line);
+    this.updateViewerSearchFooter();
+    this.screen.render();
+  }
+
+  updateViewerSearchFooter() {
+    if (!this.viewerFooter) return;
+    if (this.viewerMatches.length > 0) {
+      this.viewerFooter.setContent(
+        ` {bold}n{/bold}: next | {bold}b{/bold}: prev | Match ${this.viewerMatchIndex + 1}/${this.viewerMatches.length} for "${this.viewerSearchTerm}" | {bold}Ctrl+F{/bold}: new search | {bold}Esc/q{/bold}: close`
+      );
+    } else if (this.viewerSearchTerm) {
+      this.viewerFooter.setContent(
+        ` No matches for "${this.viewerSearchTerm}" | {bold}Ctrl+F{/bold}: new search | {bold}Esc/q{/bold}: close`
+      );
+    }
+  }
+
+  highlightMatches() {
+    if (!this.viewerContent || !this.viewerRawContent) return;
+    if (!this.viewerSearchTerm || this.viewerMatches.length === 0) {
+      this.viewerContent.setContent(this.viewerEscapedContent);
+      this.updateViewerSearchFooter();
+      this.screen.render();
+      return;
+    }
+
+    const term = this.viewerSearchTerm;
+    const lines = this.viewerRawContent.split('\n');
+    const escapeTags = (text) => text.replace(/[{}]/g, (m) => m === '{' ? '{open}' : '{close}');
+    const highlighted = lines.map((line) => {
+      const lowerLine = line.toLowerCase();
+      const lowerTerm = term.toLowerCase();
+      let result = '';
+      let pos = 0;
+      let idx;
+      while ((idx = lowerLine.indexOf(lowerTerm, pos)) !== -1) {
+        result += escapeTags(line.slice(pos, idx));
+        result += `{inverse}${escapeTags(line.slice(idx, idx + term.length))}{/inverse}`;
+        pos = idx + term.length;
+      }
+      result += escapeTags(line.slice(pos));
+      return result;
+    }).join('\n');
+
+    this.viewerContent.tags = true;
+    this.viewerContent.setContent(highlighted);
+    this.updateViewerSearchFooter();
+    this.screen.render();
+  }
+
+  viewerFindNext() {
+    if (this.viewerMatches.length === 0) return;
+    this.viewerMatchIndex = (this.viewerMatchIndex + 1) % this.viewerMatches.length;
+    this.scrollToMatch();
+  }
+
+  viewerFindPrev() {
+    if (this.viewerMatches.length === 0) return;
+    this.viewerMatchIndex = (this.viewerMatchIndex - 1 + this.viewerMatches.length) % this.viewerMatches.length;
+    this.scrollToMatch();
   }
 
   getDefaultFavorites() {
@@ -365,7 +644,7 @@ class CommanderUI {
     const ind = this.showIndicator ? '{green-fg}on{/green-fg}' : '{red-fg}off{/red-fg}';
     const mac = this.showMacros ? '{green-fg}show{/green-fg}' : '{red-fg}hide{/red-fg}';
     this.footer.setContent(
-      ` {bold}F1{/bold}: Help | {bold}F2{/bold}: Fav | {bold}P{/bold}: Format [${this.pathFormat}] | {bold}M{/bold}: Macros [${mac}] | {bold}I{/bold}: Indicator [${ind}] | {bold}Esc{/bold}: Cancel`
+      ` {bold}F1{/bold}: Help | {bold}F2{/bold}: Fav | {bold}F3{/bold}: View | {bold}P{/bold}: Format [${this.pathFormat}] | {bold}M{/bold}: Macros [${mac}] | {bold}I{/bold}: Indicator [${ind}] | {bold}Esc{/bold}: Cancel`
     );
     this.screen.render();
   }
@@ -406,6 +685,11 @@ class CommanderUI {
     this.screen.program.input.on('data', onRawData);
 
     this.screen.key(['escape', 'q', 'C-c'], () => {
+      if (this.viewerSearch) return; // handled by search's own raw input handler
+      if (this.viewerPopup) {
+        this.closeFileViewer();
+        return;
+      }
       if (this.confirmPopup) {
         this.closeConfirm(false);
         return;
@@ -421,6 +705,22 @@ class CommanderUI {
     });
 
     this.screen.key(['f1'], () => this.showHelp());
+    this.screen.key(['f3'], () => {
+      if (this.editingMacro || this.helpPopup || this.confirmPopup || this.viewerPopup) return;
+      if (this.screen.focused !== this.fileList) return;
+      const entry = this.fileEntries[this.fileList.selected];
+      if (!entry) return;
+      this.showFileViewer(path.join(this.cwd, entry.name));
+    });
+    this.screen.key(['C-f'], () => {
+      if (this.viewerPopup) this.openViewerSearch();
+    });
+    this.screen.key(['n'], () => {
+      if (this.viewerPopup && !this.viewerSearch) this.viewerFindNext();
+    });
+    this.screen.key(['b'], () => {
+      if (this.viewerPopup && !this.viewerSearch) this.viewerFindPrev();
+    });
     this.screen.key(['S-i'], () => {
       if (this.editingMacro || this.helpPopup || this.confirmPopup) return;
       this.showIndicator = !this.showIndicator;
