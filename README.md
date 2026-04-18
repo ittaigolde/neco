@@ -104,7 +104,7 @@ Files are shown with size (B/K/M/G) and dates. When the file pane is focused:
 - `N` / `S` / `C` / `U` — sort by name, size, creation date, or updated date
 - Press the same key again to toggle ascending/descending
 - `O` — open the file in Finder (macOS), Explorer (Windows), or your file manager (Linux) without closing Commander
-- `F3` — open the file in the built-in viewer
+- `F3` — open the file in the built-in viewer; for archives, open the archive browser
 
 Sort preference persists between sessions.
 
@@ -114,6 +114,7 @@ Press `F3` on a selected file to view it full-screen.
 
 - **Text files** (`.js`, `.md`, `.json`, `.py`, and many more) — displayed as-is with scroll support
 - **Binary files** — displayed in hex view (offset | hex bytes | ASCII), like a classic hex editor
+- **Archives** (`.zip`, `.tar`, `.tar.gz`, `.tgz`) — opened in archive browser mode
 
 Inside the viewer:
 - `↑` / `↓` / `PgUp` / `PgDn` — scroll
@@ -125,7 +126,7 @@ The list of text file extensions is stored in `~/.dis-cli-settings.json` and can
 
 ### Archive browser
 
-Press `Enter` on a `.zip`, `.tar`, `.tar.gz`, or `.tgz` file to browse it without leaving Commander.
+Press `F3` on a `.zip`, `.tar`, `.tar.gz`, or `.tgz` file to browse it without leaving Commander. Pressing `Enter` on the archive itself inserts the archive path, just like any other file.
 
 - `Enter` on a folder — navigates into that folder
 - `Enter` on a file — extracts it to the system temp directory, inserts the extracted file path, and closes Commander

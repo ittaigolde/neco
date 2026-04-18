@@ -1,9 +1,14 @@
 # Changelog
 
+## 0.2.1 (2026-04-18)
+
+### Fixed
+- Archive files now keep normal `Enter` behavior and insert the archive path. Use `F3` to browse supported archives.
+
 ## 0.2.0 (2026-04-18)
 
 ### Added
-- **Archive browser** — Enter on a `.zip`, `.tar`, `.tar.gz`, or `.tgz` file opens an archive browsing mode with cyan-colored UI. Navigate folders, F3 to preview files, Enter to extract and insert path.
+- **Archive browser** — F3 on a `.zip`, `.tar`, `.tar.gz`, or `.tgz` file opens an archive browsing mode with cyan-colored UI. Enter on the archive itself still inserts the archive path.
 - **Extract confirmation** — First extract prompts with Yes/Always/No. "Always" persists across sessions.
 - Extracted archive files persist under the system temp directory so inserted paths remain usable after Commander closes.
 

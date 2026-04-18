@@ -1168,7 +1168,12 @@ class CommanderUI {
       }
       const entry = this.fileEntries[this.fileList.selected];
       if (!entry) return;
-      this.showFileViewer(path.join(this.cwd, entry.name));
+      const fullPath = path.join(this.cwd, entry.name);
+      if (this.isArchiveFile(entry.name)) {
+        this.enterArchiveMode(fullPath);
+        return;
+      }
+      this.showFileViewer(fullPath);
     });
     this.screen.key(['C-f'], () => {
       if (this.viewerPopup) this.openViewerSearch();
@@ -1308,11 +1313,6 @@ class CommanderUI {
       const entry = this.fileEntries[index];
       if (!entry) return;
       const fullPath = path.join(this.cwd, entry.name);
-      // Check if it's an archive file
-      if (this.isArchiveFile(entry.name)) {
-        this.enterArchiveMode(fullPath);
-        return;
-      }
       this.saveSettings();
       this.screen.destroy();
       this.onSelect(this.pathFormat.replace('$PATH', fullPath));

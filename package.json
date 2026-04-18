@@ -1,6 +1,6 @@
 {
   "name": "@ittaigolde/neco",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "NECO - Neural Commander: a TUI wrapper that adds a file explorer and hotkey macros to any CLI",
   "main": "dis-cli.js",
   "bin": {
