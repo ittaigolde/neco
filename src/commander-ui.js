@@ -3,6 +3,8 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 const { spawn } = require('child_process');
+const AdmZip = require('adm-zip');
+const tar = require('tar');
 
 const SETTINGS_FILE = path.join(os.homedir(), '.dis-cli-settings.json');
 const MOD_KEY = process.platform === 'win32' ? 'Alt' : 'Opt';
@@ -17,6 +19,8 @@ const DEFAULT_TEXT_EXTENSIONS = [
   '.gradle', '.makefile', '.dockerfile', '.gitignore', '.editorconfig'
 ];
 const MAX_VIEW_SIZE = 1024 * 1024; // 1MB
+const ARCHIVE_EXTENSIONS = new Set(['.zip', '.tar', '.gz', '.tgz']);
+const NECO_TEMP_DIR = path.join(os.tmpdir(), 'neco-extract');
 
 const VALID_MACRO_TOKENS = new Set([
   '<enter>', '<tab>', '<esc>',
@@ -76,19 +80,19 @@ class CommanderUI {
     this.helpPopup = null;
     this.confirmPopup = null;
     this.viewerPopup = null;
+    this.archiveMode = false;
+    this.archiveFile = null;
+    this.archiveCwd = '/';
+    this.archiveTree = null;
+    this.archiveFileEntries = [];
+    this.autoExtractArchive = settings.autoExtractArchive || false;
 
     this.screen = blessed.screen({
       smartCSR: true,
       title: 'NECO - Neural Commander',
-      fullUnicode: true,
-      // Allow native terminal cursor
-      cursor: {
-        artificial: false,
-        shape: 'line',
-        blink: true,
-        color: 'white'
-      }
+      fullUnicode: true
     });
+    this.keepNativeCursorHidden();
 
     this.createLayout();
     this.setupEvents();
@@ -101,6 +105,16 @@ class CommanderUI {
 
     this.updatePaneLabels();
     this.updateFooter();
+  }
+
+  keepNativeCursorHidden() {
+    const render = this.screen.render.bind(this.screen);
+    this.screen.render = (...args) => {
+      const result = render(...args);
+      this.screen.program.hideCursor();
+      return result;
+    };
+    this.screen.program.hideCursor();
   }
 
   loadSettings() {
@@ -120,7 +134,8 @@ class CommanderUI {
       fileSort: this.fileSort,
       pathFormat: this.pathFormat,
       showMacros: this.showMacros,
-      textExtensions: [...this.textExtensions]
+      textExtensions: [...this.textExtensions],
+      autoExtractArchive: this.autoExtractArchive
     };
     fs.writeFileSync(SETTINGS_FILE, JSON.stringify(settings, null, 2));
   }
@@ -159,6 +174,399 @@ class CommanderUI {
       this.mainContainer.height = '100%-1';
     }
     this.screen.render();
+  }
+
+  readArchiveEntries(fullPath, type) {
+    const entries = [];
+    if (type === 'zip') {
+      const zip = new AdmZip(fullPath);
+      for (const entry of zip.getEntries()) {
+        entries.push({
+          path: entry.entryName.replace(/\\/g, '/'),
+          isDirectory: entry.isDirectory,
+          size: entry.header.size,
+          time: entry.header.time
+        });
+      }
+    } else if (type === 'tar') {
+      // tar.list is async but we need sync — read the file and parse entries
+      const entries_ = [];
+      const zlib = require('zlib');
+      let buf = fs.readFileSync(fullPath);
+      if (fullPath.endsWith('.gz') || fullPath.endsWith('.tgz')) {
+        buf = zlib.gunzipSync(buf);
+      }
+      // Parse tar manually (512-byte headers)
+      let offset = 0;
+      while (offset + 512 <= buf.length) {
+        const header = buf.slice(offset, offset + 512);
+        // Check for empty block (end of archive)
+        if (header.every(b => b === 0)) break;
+        const name = header.slice(0, 100).toString('utf8').replace(/\0/g, '');
+        const sizeOctal = header.slice(124, 136).toString('utf8').replace(/\0/g, '').trim();
+        const size = parseInt(sizeOctal, 8) || 0;
+        const typeFlag = String.fromCharCode(header[156]);
+        const prefix = header.slice(345, 500).toString('utf8').replace(/\0/g, '');
+        const fullName = prefix ? prefix + '/' + name : name;
+        const isDir = typeFlag === '5' || fullName.endsWith('/');
+        const mtimeOctal = header.slice(136, 148).toString('utf8').replace(/\0/g, '').trim();
+        const mtime = new Date((parseInt(mtimeOctal, 8) || 0) * 1000);
+
+        if (fullName && fullName !== '.' && fullName !== './') {
+          entries.push({
+            path: fullName.replace(/\\/g, '/'),
+            isDirectory: isDir,
+            size: size,
+            time: mtime
+          });
+        }
+        // Advance past header + data (data is padded to 512-byte blocks)
+        offset += 512 + Math.ceil(size / 512) * 512;
+      }
+    }
+    return entries;
+  }
+
+  buildArchiveTree(entries) {
+    const tree = { dirs: new Set(), files: [] };
+    for (const entry of entries) {
+      let p = entry.path;
+      if (p.startsWith('/')) p = p.slice(1);
+      if (p.endsWith('/')) p = p.slice(0, -1);
+      if (entry.isDirectory) {
+        tree.dirs.add(p);
+        // Also add parent dirs
+        const parts = p.split('/');
+        for (let i = 1; i < parts.length; i++) {
+          tree.dirs.add(parts.slice(0, i).join('/'));
+        }
+      } else {
+        tree.files.push({ path: p, size: entry.size, time: entry.time });
+        // Add parent dirs implied by file path
+        const parts = p.split('/');
+        for (let i = 1; i < parts.length; i++) {
+          tree.dirs.add(parts.slice(0, i).join('/'));
+        }
+      }
+    }
+    return { dirs: [...tree.dirs], files: tree.files };
+  }
+
+  getArchiveContentsAt(archivePath) {
+    let prefix = archivePath === '/' ? '' : archivePath.replace(/^\//, '');
+    const dirs = new Set();
+    const files = [];
+
+    for (const d of this.archiveTree.dirs) {
+      if (prefix && !d.startsWith(prefix + '/')) continue;
+      if (!prefix && d.includes('/')) {
+        dirs.add(d.split('/')[0]);
+        continue;
+      }
+      const relative = prefix ? d.slice(prefix.length + 1) : d;
+      if (!relative || relative.includes('/')) {
+        if (relative && !prefix) continue;
+        if (relative && relative.includes('/')) {
+          dirs.add(relative.split('/')[0]);
+        }
+        continue;
+      }
+      dirs.add(relative);
+    }
+
+    for (const f of this.archiveTree.files) {
+      if (prefix && !f.path.startsWith(prefix + '/')) continue;
+      const relative = prefix ? f.path.slice(prefix.length + 1) : f.path;
+      if (!relative) continue;
+      if (relative.includes('/')) {
+        dirs.add(relative.split('/')[0]);
+        continue;
+      }
+      files.push({ name: relative, size: f.size, time: f.time, fullPath: f.path });
+    }
+
+    return { dirs: [...dirs].sort(), files };
+  }
+
+  enterArchiveMode(fullPath) {
+    const type = this.isArchiveFile(path.basename(fullPath));
+    if (!type) return;
+
+    let entries;
+    try { entries = this.readArchiveEntries(fullPath, type); }
+    catch (e) {
+      this.showViewerMessage(`Failed to read archive: ${e.message}`);
+      return;
+    }
+
+    this.archiveMode = true;
+    this.archiveFile = fullPath;
+    this.archiveType = type;
+    this.archiveCwd = '/';
+    this.archiveTree = this.buildArchiveTree(entries);
+
+    // Hide left pane, expand file pane
+    this.leftPane.hide();
+    this.filePane.left = 0;
+    this.filePane.width = '100%';
+    if (this.showMacros) this.macroPane.hide();
+    this.mainContainer.height = '100%-1';
+
+    // Set archive visual style
+    this.filePane.style.border.fg = 'cyan';
+    this.filePane.style.bg = undefined;
+
+    this.navigateArchive('/');
+    this.fileList.focus();
+    this.updateArchiveFooter();
+    this.screen.render();
+  }
+
+  exitArchiveMode() {
+    if (!this.archiveMode) return;
+
+    this.archiveMode = false;
+    this.archiveFile = null;
+    this.archiveType = null;
+    this.archiveCwd = '/';
+    this.archiveTree = null;
+    this.archiveFileEntries = [];
+
+    // Restore layout
+    this.leftPane.show();
+    this.filePane.left = '40%';
+    this.filePane.width = '60%';
+    this.applyMacroVisibility();
+
+    // Restore normal style
+    this.filePane.style.border.fg = 'white';
+
+    this.updateDirectoryList();
+    this.updatePaneLabels();
+    this.updateFooter();
+    this.dirList.focus();
+    this.screen.render();
+
+    // Clean up temp files
+    this.cleanupTempFiles();
+  }
+
+  navigateArchive(archivePath) {
+    this.archiveCwd = archivePath;
+    const contents = this.getArchiveContentsAt(archivePath);
+
+    // Update directory list in file header area
+    const dirItems = archivePath === '/' ? [] : ['..'];
+    dirItems.push(...contents.dirs);
+
+    this.archiveFileEntries = contents.files;
+
+    const archiveName = path.basename(this.archiveFile);
+    const displayPath = archivePath === '/' ? '/' : '/' + archivePath.replace(/^\//, '');
+    this.filePane.setLabel(` Archive: ${archiveName} > ${displayPath} `);
+
+    // Show dirs and files in the file list
+    const items = [];
+    for (const d of dirItems) {
+      items.push(`[DIR]  ${d}/`);
+    }
+    for (const f of contents.files) {
+      items.push(`       ${f.name}  (${formatSize(f.size)})`);
+    }
+
+    this.fileList.setItems(items);
+    this.fileHeader.setContent('{bold}Archive contents{/bold}');
+    this.dirItemCount = dirItems.length;
+    this.screen.render();
+  }
+
+  updateArchiveFooter() {
+    this.footer.setContent(
+      ` {bold}Enter{/bold}: Open/Extract | {bold}F3{/bold}: View | {bold}Esc{/bold}: Exit archive`
+    );
+    this.screen.render();
+  }
+
+  extractArchiveFile(entryPath) {
+    if (!fs.existsSync(NECO_TEMP_DIR)) {
+      fs.mkdirSync(NECO_TEMP_DIR, { recursive: true });
+    }
+    const destPath = path.join(NECO_TEMP_DIR, path.basename(entryPath));
+
+    // Skip if already extracted
+    if (fs.existsSync(destPath)) return destPath;
+
+    if (this.archiveType === 'zip') {
+      const zip = new AdmZip(this.archiveFile);
+      const entry = zip.getEntry(entryPath) || zip.getEntry(entryPath.replace(/\//g, '\\'));
+      if (!entry) return null;
+      fs.writeFileSync(destPath, entry.getData());
+    } else if (this.archiveType === 'tar') {
+      const zlib = require('zlib');
+      let buf = fs.readFileSync(this.archiveFile);
+      if (this.archiveFile.endsWith('.gz') || this.archiveFile.endsWith('.tgz')) {
+        buf = zlib.gunzipSync(buf);
+      }
+      // Find and extract the entry from tar
+      let offset = 0;
+      while (offset + 512 <= buf.length) {
+        const header = buf.slice(offset, offset + 512);
+        if (header.every(b => b === 0)) break;
+        const name = header.slice(0, 100).toString('utf8').replace(/\0/g, '');
+        const sizeOctal = header.slice(124, 136).toString('utf8').replace(/\0/g, '').trim();
+        const size = parseInt(sizeOctal, 8) || 0;
+        const prefix = header.slice(345, 500).toString('utf8').replace(/\0/g, '');
+        const fullName = (prefix ? prefix + '/' + name : name).replace(/\\/g, '/');
+
+        if (fullName === entryPath || fullName === entryPath + '/') {
+          const data = buf.slice(offset + 512, offset + 512 + size);
+          fs.writeFileSync(destPath, data);
+          return destPath;
+        }
+        offset += 512 + Math.ceil(size / 512) * 512;
+      }
+      return null;
+    }
+    return destPath;
+  }
+
+  cleanupTempFiles() {
+    try {
+      if (fs.existsSync(NECO_TEMP_DIR)) {
+        const files = fs.readdirSync(NECO_TEMP_DIR);
+        for (const f of files) {
+          fs.unlinkSync(path.join(NECO_TEMP_DIR, f));
+        }
+        fs.rmdirSync(NECO_TEMP_DIR);
+      }
+    } catch (e) {}
+  }
+
+  handleArchiveSelect(index) {
+    // Is it a directory entry?
+    if (index < this.dirItemCount) {
+      const item = this.fileList.getItem(index).getText().trim();
+      const dirName = item.replace('[DIR]', '').trim().replace(/\/$/, '');
+      if (dirName === '..') {
+        if (this.archiveCwd === '/') {
+          this.exitArchiveMode();
+        } else {
+          const parts = this.archiveCwd.replace(/^\//, '').split('/');
+          parts.pop();
+          this.navigateArchive(parts.length ? parts.join('/') : '/');
+        }
+      } else {
+        const newPath = this.archiveCwd === '/'
+          ? dirName
+          : this.archiveCwd.replace(/^\//, '') + '/' + dirName;
+        this.navigateArchive(newPath);
+      }
+      return;
+    }
+
+    // It's a file
+    const fileIndex = index - this.dirItemCount;
+    const file = this.archiveFileEntries[fileIndex];
+    if (!file) return;
+
+    const doExtractAndInsert = () => {
+      const tempPath = this.extractArchiveFile(file.fullPath);
+      if (!tempPath) {
+        this.showViewerMessage('Failed to extract file.');
+        return;
+      }
+      const formatted = this.pathFormat.replace('$PATH', tempPath);
+      this.saveSettings();
+      this.archiveMode = false;
+      this.screen.destroy();
+      this.onSelect(formatted);
+    };
+
+    if (this.autoExtractArchive) {
+      doExtractAndInsert();
+    } else {
+      this.showArchiveExtractConfirm(file.name, (answer) => {
+        if (answer === 'always') {
+          this.autoExtractArchive = true;
+          this.saveSettings();
+          doExtractAndInsert();
+        } else if (answer === 'yes') {
+          doExtractAndInsert();
+        }
+      });
+    }
+  }
+
+  showArchiveExtractConfirm(filename, callback) {
+    if (this.confirmPopup) return;
+    const previousFocus = this.screen.focused;
+    const msg = `Extract "${filename}" to temp and insert path?`;
+    const popup = blessed.box({
+      parent: this.screen,
+      top: 'center',
+      left: 'center',
+      width: '72%',
+      height: 7,
+      border: 'line',
+      label: ' Extract ',
+      tags: true,
+      keyable: true,
+      style: { border: { fg: 'cyan' } },
+      content: `${msg}\n\n{bold}Y{/bold}: Yes   {bold}A{/bold}: Always (don't ask again)   {bold}N/Esc{/bold}: Cancel`
+    });
+
+    let closed = false;
+    const cleanup = (answer) => {
+      if (closed) return;
+      closed = true;
+      this.screen.program.input.removeListener('data', onRawData);
+      popup.destroy();
+      this.confirmPopup = null;
+      if (answer) {
+        callback(answer);
+      } else {
+        if (previousFocus && !previousFocus.detached) previousFocus.focus();
+        this.screen.render();
+      }
+    };
+
+    const onRawData = (data) => {
+      const ch = data.toString('utf8').toLowerCase();
+      if (ch === 'y' || ch === '\r' || ch === '\n') cleanup('yes');
+      else if (ch === 'a') cleanup('always');
+      else if (ch === 'n' || ch === '\x1b') cleanup(null);
+    };
+
+    this.confirmPopup = popup;
+    this.confirmPopup._cleanup = cleanup;
+    this.screen.program.input.on('data', onRawData);
+    popup.focus();
+    this.screen.render();
+  }
+
+  handleArchiveF3(index) {
+    if (index < this.dirItemCount) return; // can't view dirs
+    const fileIndex = index - this.dirItemCount;
+    const file = this.archiveFileEntries[fileIndex];
+    if (!file) return;
+
+    const tempPath = this.extractArchiveFile(file.fullPath);
+    if (!tempPath) {
+      this.showViewerMessage('Failed to extract file.');
+      return;
+    }
+    this.showFileViewer(tempPath);
+  }
+
+  isArchiveFile(filename) {
+    const name = filename.toLowerCase();
+    if (name.endsWith('.tar.gz')) return 'tar';
+    const ext = path.extname(name);
+    if (ext === '.zip') return 'zip';
+    if (ext === '.tar') return 'tar';
+    if (ext === '.tgz') return 'tar';
+    if (ext === '.gz' && name.endsWith('.tar.gz')) return 'tar';
+    return null;
   }
 
   isTextFile(filename) {
@@ -722,6 +1130,10 @@ class CommanderUI {
         this.closeHelp();
         return;
       }
+      if (this.archiveMode) {
+        this.exitArchiveMode();
+        return;
+      }
       this.saveSettings();
       this.screen.program.input.removeListener('data', onRawData);
       this.screen.destroy();
@@ -732,6 +1144,10 @@ class CommanderUI {
     this.screen.key(['f3'], () => {
       if (this.editingMacro || this.helpPopup || this.confirmPopup || this.viewerPopup) return;
       if (this.screen.focused !== this.fileList) return;
+      if (this.archiveMode) {
+        this.handleArchiveF3(this.fileList.selected);
+        return;
+      }
       const entry = this.fileEntries[this.fileList.selected];
       if (!entry) return;
       this.showFileViewer(path.join(this.cwd, entry.name));
@@ -759,20 +1175,23 @@ class CommanderUI {
       this.saveSettings();
       this.updateFooter();
     });
-    this.screen.key(['d', 'D'], () => this.switchToPane('dir'));
-    this.screen.key(['f', 'F'], () => this.switchToPane('fav'));
+    this.screen.key(['d', 'D'], () => { if (!this.archiveMode) this.switchToPane('dir'); });
+    this.screen.key(['f', 'F'], () => { if (!this.archiveMode) this.switchToPane('fav'); });
     this.screen.key(['S-m'], () => {
+      if (this.archiveMode) return;
       if (this.editingMacro || this.helpPopup || this.confirmPopup) return;
       this.showMacros = !this.showMacros;
       this.saveSettings();
       this.applyMacroVisibility();
     });
     this.screen.key(['m'], () => {
+      if (this.archiveMode) return;
       if (this.editingMacro || this.helpPopup || this.confirmPopup) return;
       if (this.showMacros) this.switchToPane('macro');
     });
 
     this.screen.key(['S-tab'], () => {
+      if (this.archiveMode) return; // only one pane in archive mode
       const order = this.getPaneOrder();
       const current = this.getFocusedPaneName();
       const prev = order[(order.indexOf(current) - 1 + order.length) % order.length];
@@ -780,6 +1199,7 @@ class CommanderUI {
     });
 
     this.screen.key(['tab'], () => {
+      if (this.archiveMode) return; // only one pane in archive mode
       const order = this.getPaneOrder();
       const current = this.getFocusedPaneName();
       const next = order[(order.indexOf(current) + 1) % order.length];
@@ -845,9 +1265,18 @@ class CommanderUI {
     });
 
     this.fileList.on('select', (item, index) => {
+      if (this.archiveMode) {
+        this.handleArchiveSelect(index);
+        return;
+      }
       const entry = this.fileEntries[index];
       if (!entry) return;
       const fullPath = path.join(this.cwd, entry.name);
+      // Check if it's an archive file
+      if (this.isArchiveFile(entry.name)) {
+        this.enterArchiveMode(fullPath);
+        return;
+      }
       this.saveSettings();
       this.screen.destroy();
       this.onSelect(this.pathFormat.replace('$PATH', fullPath));
@@ -863,22 +1292,22 @@ class CommanderUI {
 
     this.screen.key(['n', 'N'], () => {
       if (this.screen.focused !== this.fileList) return;
-      if (this.confirmPopup || this.helpPopup || this.editingMacro) return;
+      if (this.archiveMode || this.confirmPopup || this.helpPopup || this.editingMacro) return;
       this.setFileSort('name');
     });
     this.screen.key(['s', 'S'], () => {
       if (this.screen.focused !== this.fileList) return;
-      if (this.confirmPopup || this.helpPopup || this.editingMacro) return;
+      if (this.archiveMode || this.confirmPopup || this.helpPopup || this.editingMacro) return;
       this.setFileSort('size');
     });
     this.screen.key(['c', 'C'], () => {
       if (this.screen.focused !== this.fileList) return;
-      if (this.confirmPopup || this.helpPopup || this.editingMacro) return;
+      if (this.archiveMode || this.confirmPopup || this.helpPopup || this.editingMacro) return;
       this.setFileSort('cre');
     });
     this.screen.key(['u', 'U'], () => {
       if (this.screen.focused !== this.fileList) return;
-      if (this.confirmPopup || this.helpPopup || this.editingMacro) return;
+      if (this.archiveMode || this.confirmPopup || this.helpPopup || this.editingMacro) return;
       this.setFileSort('upd');
     });
 
