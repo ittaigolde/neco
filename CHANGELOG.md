@@ -5,7 +5,7 @@
 ### Added
 - **Archive browser** — Enter on a `.zip`, `.tar`, `.tar.gz`, or `.tgz` file opens an archive browsing mode with cyan-colored UI. Navigate folders, F3 to preview files, Enter to extract and insert path.
 - **Extract confirmation** — First extract prompts with Yes/Always/No. "Always" persists across sessions.
-- Temp files cleaned up on archive exit.
+- Extracted archive files persist under the system temp directory so inserted paths remain usable after Commander closes.
 
 ## 0.1.0 (2026-04-17)
 

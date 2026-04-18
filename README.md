@@ -123,6 +123,19 @@ Inside the viewer:
 
 The list of text file extensions is stored in `~/.dis-cli-settings.json` and can be edited.
 
+### Archive browser
+
+Press `Enter` on a `.zip`, `.tar`, `.tar.gz`, or `.tgz` file to browse it without leaving Commander.
+
+- `Enter` on a folder — navigates into that folder
+- `Enter` on a file — extracts it to the system temp directory, inserts the extracted file path, and closes Commander
+- `F3` on a file — extracts it to temp and opens it in the built-in viewer
+- `Esc` — exits archive mode and returns to normal Commander
+
+The first file extraction prompts for confirmation. Choosing "Always" stores `autoExtractArchive: true` in `~/.dis-cli-settings.json`.
+
+Extracted files are kept in temp instead of being deleted on archive exit, so paths inserted into the wrapped CLI remain valid.
+
 ### Path format
 
 Press `P` to cycle the path insertion format:
@@ -211,6 +224,7 @@ All settings are stored in `~/.dis-cli-settings.json` and can be edited directly
 - `showIndicator` — terminal title indicator
 - `fileSort` — column and direction for file sorting
 - `textExtensions` — file extensions treated as text in the viewer
+- `autoExtractArchive` — extract archive files without asking every time
 
 ---
 

@@ -2,6 +2,7 @@ const blessed = require('blessed');
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
+const crypto = require('crypto');
 const { spawn } = require('child_process');
 const AdmZip = require('adm-zip');
 const tar = require('tar');
@@ -19,7 +20,6 @@ const DEFAULT_TEXT_EXTENSIONS = [
   '.gradle', '.makefile', '.dockerfile', '.gitignore', '.editorconfig'
 ];
 const MAX_VIEW_SIZE = 1024 * 1024; // 1MB
-const ARCHIVE_EXTENSIONS = new Set(['.zip', '.tar', '.gz', '.tgz']);
 const NECO_TEMP_DIR = path.join(os.tmpdir(), 'neco-extract');
 
 const VALID_MACRO_TOKENS = new Set([
@@ -57,6 +57,25 @@ function openInExplorer(fullPath) {
   } catch (e) {}
 }
 
+function normalizeArchivePath(entryPath) {
+  const normalized = entryPath.replace(/\\/g, '/').replace(/^[a-zA-Z]:/, '').replace(/^\/+/, '');
+  const parts = [];
+  for (const part of normalized.split('/')) {
+    if (!part || part === '.') continue;
+    if (part === '..') return null;
+    parts.push(part);
+  }
+  return parts.length ? parts.join('/') : null;
+}
+
+function archiveTempRoot(archivePath) {
+  const stat = fs.statSync(archivePath);
+  const key = `${path.resolve(archivePath)}:${stat.size}:${stat.mtimeMs}`;
+  const hash = crypto.createHash('sha256').update(key).digest('hex').slice(0, 16);
+  const name = path.basename(archivePath).replace(/[<>:"/\\|?*\x00-\x1f]/g, '_');
+  return path.join(NECO_TEMP_DIR, `${name}-${hash}`);
+}
+
 class CommanderUI {
   constructor(onSelect, onCancel, invocationCwd) {
     this.onSelect = onSelect;
@@ -84,7 +103,7 @@ class CommanderUI {
     this.archiveFile = null;
     this.archiveCwd = '/';
     this.archiveTree = null;
-    this.archiveFileEntries = [];
+    this.archiveListEntries = [];
     this.autoExtractArchive = settings.autoExtractArchive || false;
 
     this.screen = blessed.screen({
@@ -181,48 +200,31 @@ class CommanderUI {
     if (type === 'zip') {
       const zip = new AdmZip(fullPath);
       for (const entry of zip.getEntries()) {
+        const normalizedPath = normalizeArchivePath(entry.entryName);
+        if (!normalizedPath) continue;
         entries.push({
-          path: entry.entryName.replace(/\\/g, '/'),
+          path: normalizedPath,
           isDirectory: entry.isDirectory,
           size: entry.header.size,
           time: entry.header.time
         });
       }
     } else if (type === 'tar') {
-      // tar.list is async but we need sync — read the file and parse entries
-      const entries_ = [];
-      const zlib = require('zlib');
-      let buf = fs.readFileSync(fullPath);
-      if (fullPath.endsWith('.gz') || fullPath.endsWith('.tgz')) {
-        buf = zlib.gunzipSync(buf);
-      }
-      // Parse tar manually (512-byte headers)
-      let offset = 0;
-      while (offset + 512 <= buf.length) {
-        const header = buf.slice(offset, offset + 512);
-        // Check for empty block (end of archive)
-        if (header.every(b => b === 0)) break;
-        const name = header.slice(0, 100).toString('utf8').replace(/\0/g, '');
-        const sizeOctal = header.slice(124, 136).toString('utf8').replace(/\0/g, '').trim();
-        const size = parseInt(sizeOctal, 8) || 0;
-        const typeFlag = String.fromCharCode(header[156]);
-        const prefix = header.slice(345, 500).toString('utf8').replace(/\0/g, '');
-        const fullName = prefix ? prefix + '/' + name : name;
-        const isDir = typeFlag === '5' || fullName.endsWith('/');
-        const mtimeOctal = header.slice(136, 148).toString('utf8').replace(/\0/g, '').trim();
-        const mtime = new Date((parseInt(mtimeOctal, 8) || 0) * 1000);
-
-        if (fullName && fullName !== '.' && fullName !== './') {
+      tar.list({
+        file: fullPath,
+        sync: true,
+        onReadEntry: (entry) => {
+          const normalizedPath = normalizeArchivePath(entry.path);
+          if (!normalizedPath) return;
+          if (entry.type !== 'File' && entry.type !== 'Directory') return;
           entries.push({
-            path: fullName.replace(/\\/g, '/'),
-            isDirectory: isDir,
-            size: size,
-            time: mtime
+            path: normalizedPath,
+            isDirectory: entry.type === 'Directory',
+            size: entry.size || 0,
+            time: entry.mtime || new Date(0)
           });
         }
-        // Advance past header + data (data is padded to 512-byte blocks)
-        offset += 512 + Math.ceil(size / 512) * 512;
-      }
+      });
     }
     return entries;
   }
@@ -249,7 +251,10 @@ class CommanderUI {
         }
       }
     }
-    return { dirs: [...tree.dirs], files: tree.files };
+    return {
+      dirs: [...tree.dirs].sort((a, b) => a.localeCompare(b)),
+      files: tree.files.sort((a, b) => a.path.localeCompare(b.path))
+    };
   }
 
   getArchiveContentsAt(archivePath) {
@@ -285,7 +290,8 @@ class CommanderUI {
       files.push({ name: relative, size: f.size, time: f.time, fullPath: f.path });
     }
 
-    return { dirs: [...dirs].sort(), files };
+    files.sort((a, b) => a.name.localeCompare(b.name));
+    return { dirs: [...dirs].sort((a, b) => a.localeCompare(b)), files };
   }
 
   enterArchiveMode(fullPath) {
@@ -330,7 +336,7 @@ class CommanderUI {
     this.archiveType = null;
     this.archiveCwd = '/';
     this.archiveTree = null;
-    this.archiveFileEntries = [];
+    this.archiveListEntries = [];
 
     // Restore layout
     this.leftPane.show();
@@ -346,20 +352,11 @@ class CommanderUI {
     this.updateFooter();
     this.dirList.focus();
     this.screen.render();
-
-    // Clean up temp files
-    this.cleanupTempFiles();
   }
 
   navigateArchive(archivePath) {
     this.archiveCwd = archivePath;
     const contents = this.getArchiveContentsAt(archivePath);
-
-    // Update directory list in file header area
-    const dirItems = archivePath === '/' ? [] : ['..'];
-    dirItems.push(...contents.dirs);
-
-    this.archiveFileEntries = contents.files;
 
     const archiveName = path.basename(this.archiveFile);
     const displayPath = archivePath === '/' ? '/' : '/' + archivePath.replace(/^\//, '');
@@ -367,107 +364,88 @@ class CommanderUI {
 
     // Show dirs and files in the file list
     const items = [];
-    for (const d of dirItems) {
+    const listEntries = [];
+    if (archivePath !== '/') {
+      items.push('[DIR]  ../');
+      listEntries.push({ type: 'parent' });
+    }
+    for (const d of contents.dirs) {
       items.push(`[DIR]  ${d}/`);
+      listEntries.push({ type: 'dir', name: d });
     }
     for (const f of contents.files) {
       items.push(`       ${f.name}  (${formatSize(f.size)})`);
+      listEntries.push({ type: 'file', file: f });
     }
 
     this.fileList.setItems(items);
     this.fileHeader.setContent('{bold}Archive contents{/bold}');
-    this.dirItemCount = dirItems.length;
+    this.archiveListEntries = listEntries;
     this.screen.render();
   }
 
   updateArchiveFooter() {
     this.footer.setContent(
-      ` {bold}Enter{/bold}: Open/Extract | {bold}F3{/bold}: View | {bold}Esc{/bold}: Exit archive`
+      ` {bold}Enter{/bold}: Open/Extract | {bold}F3{/bold}: View | {bold}Esc{/bold}: Exit archive | extracted files persist in temp`
     );
     this.screen.render();
   }
 
   extractArchiveFile(entryPath) {
-    if (!fs.existsSync(NECO_TEMP_DIR)) {
-      fs.mkdirSync(NECO_TEMP_DIR, { recursive: true });
-    }
-    const destPath = path.join(NECO_TEMP_DIR, path.basename(entryPath));
+    const safeEntryPath = normalizeArchivePath(entryPath);
+    if (!safeEntryPath) return null;
 
-    // Skip if already extracted
+    const root = archiveTempRoot(this.archiveFile);
+    const destPath = path.join(root, ...safeEntryPath.split('/'));
     if (fs.existsSync(destPath)) return destPath;
+
+    fs.mkdirSync(path.dirname(destPath), { recursive: true });
 
     if (this.archiveType === 'zip') {
       const zip = new AdmZip(this.archiveFile);
-      const entry = zip.getEntry(entryPath) || zip.getEntry(entryPath.replace(/\//g, '\\'));
+      const entry = zip.getEntries().find((candidate) => normalizeArchivePath(candidate.entryName) === safeEntryPath);
       if (!entry) return null;
       fs.writeFileSync(destPath, entry.getData());
     } else if (this.archiveType === 'tar') {
-      const zlib = require('zlib');
-      let buf = fs.readFileSync(this.archiveFile);
-      if (this.archiveFile.endsWith('.gz') || this.archiveFile.endsWith('.tgz')) {
-        buf = zlib.gunzipSync(buf);
-      }
-      // Find and extract the entry from tar
-      let offset = 0;
-      while (offset + 512 <= buf.length) {
-        const header = buf.slice(offset, offset + 512);
-        if (header.every(b => b === 0)) break;
-        const name = header.slice(0, 100).toString('utf8').replace(/\0/g, '');
-        const sizeOctal = header.slice(124, 136).toString('utf8').replace(/\0/g, '').trim();
-        const size = parseInt(sizeOctal, 8) || 0;
-        const prefix = header.slice(345, 500).toString('utf8').replace(/\0/g, '');
-        const fullName = (prefix ? prefix + '/' + name : name).replace(/\\/g, '/');
-
-        if (fullName === entryPath || fullName === entryPath + '/') {
-          const data = buf.slice(offset + 512, offset + 512 + size);
-          fs.writeFileSync(destPath, data);
-          return destPath;
+      fs.mkdirSync(root, { recursive: true });
+      tar.extract({
+        file: this.archiveFile,
+        cwd: root,
+        sync: true,
+        filter: (entryName, entry) => {
+          return entry.type === 'File' && normalizeArchivePath(entryName) === safeEntryPath;
         }
-        offset += 512 + Math.ceil(size / 512) * 512;
-      }
-      return null;
+      });
+      if (!fs.existsSync(destPath)) return null;
     }
     return destPath;
   }
 
-  cleanupTempFiles() {
-    try {
-      if (fs.existsSync(NECO_TEMP_DIR)) {
-        const files = fs.readdirSync(NECO_TEMP_DIR);
-        for (const f of files) {
-          fs.unlinkSync(path.join(NECO_TEMP_DIR, f));
-        }
-        fs.rmdirSync(NECO_TEMP_DIR);
-      }
-    } catch (e) {}
-  }
-
   handleArchiveSelect(index) {
-    // Is it a directory entry?
-    if (index < this.dirItemCount) {
-      const item = this.fileList.getItem(index).getText().trim();
-      const dirName = item.replace('[DIR]', '').trim().replace(/\/$/, '');
-      if (dirName === '..') {
-        if (this.archiveCwd === '/') {
-          this.exitArchiveMode();
-        } else {
-          const parts = this.archiveCwd.replace(/^\//, '').split('/');
-          parts.pop();
-          this.navigateArchive(parts.length ? parts.join('/') : '/');
-        }
+    const selected = this.archiveListEntries[index];
+    if (!selected) return;
+
+    if (selected.type === 'parent') {
+      if (this.archiveCwd === '/') {
+        this.exitArchiveMode();
       } else {
-        const newPath = this.archiveCwd === '/'
-          ? dirName
-          : this.archiveCwd.replace(/^\//, '') + '/' + dirName;
-        this.navigateArchive(newPath);
+        const parts = this.archiveCwd.replace(/^\//, '').split('/');
+        parts.pop();
+        this.navigateArchive(parts.length ? parts.join('/') : '/');
       }
       return;
     }
 
-    // It's a file
-    const fileIndex = index - this.dirItemCount;
-    const file = this.archiveFileEntries[fileIndex];
-    if (!file) return;
+    if (selected.type === 'dir') {
+      const newPath = this.archiveCwd === '/'
+        ? selected.name
+        : this.archiveCwd.replace(/^\//, '') + '/' + selected.name;
+      this.navigateArchive(newPath);
+      return;
+    }
+
+    if (selected.type !== 'file') return;
+    const file = selected.file;
 
     const doExtractAndInsert = () => {
       const tempPath = this.extractArchiveFile(file.fullPath);
@@ -545,10 +523,9 @@ class CommanderUI {
   }
 
   handleArchiveF3(index) {
-    if (index < this.dirItemCount) return; // can't view dirs
-    const fileIndex = index - this.dirItemCount;
-    const file = this.archiveFileEntries[fileIndex];
-    if (!file) return;
+    const selected = this.archiveListEntries[index];
+    if (!selected || selected.type !== 'file') return;
+    const file = selected.file;
 
     const tempPath = this.extractArchiveFile(file.fullPath);
     if (!tempPath) {
