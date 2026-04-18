@@ -9,3 +9,4 @@ Thumbs.db
 .claude/
 local-gemini-cli/
 scripts/start-codex.ps1
+*.tape

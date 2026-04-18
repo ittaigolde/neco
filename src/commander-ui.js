@@ -99,6 +99,8 @@ class CommanderUI {
     this.helpPopup = null;
     this.confirmPopup = null;
     this.viewerPopup = null;
+    this.viewerScrollDelta = 0;
+    this.viewerScrollScheduled = false;
     this.archiveMode = false;
     this.archiveFile = null;
     this.archiveCwd = '/';
@@ -129,6 +131,7 @@ class CommanderUI {
   keepNativeCursorHidden() {
     const render = this.screen.render.bind(this.screen);
     this.screen.render = (...args) => {
+      this.screen.program.hideCursor();
       const result = render(...args);
       this.screen.program.hideCursor();
       return result;
@@ -620,6 +623,7 @@ class CommanderUI {
       scrollable: true,
       alwaysScroll: true,
       keys: true,
+      ignoreKeys: true,
       vi: true,
       mouse: true,
       tags: true,
@@ -643,11 +647,43 @@ class CommanderUI {
     this.viewerSearchTerm = '';
     this.viewerMatches = [];
     this.viewerMatchIndex = -1;
+    this.viewerScrollDelta = 0;
+    this.viewerScrollScheduled = false;
     this.viewerRawContent = content;
     this.viewerEscapedContent = content.replace(/[{}]/g, (m) => m === '{' ? '{open}' : '{close}');
     this.viewerContent.setContent(this.viewerEscapedContent);
 
     this.viewerContent.focus();
+    this.screen.render();
+  }
+
+  queueViewerScroll(delta) {
+    if (!this.viewerContent || this.viewerSearch) return;
+    this.viewerScrollDelta += delta;
+    if (this.viewerScrollScheduled) return;
+    this.viewerScrollScheduled = true;
+    setTimeout(() => {
+      this.viewerScrollScheduled = false;
+      if (!this.viewerContent || !this.viewerScrollDelta) return;
+      const nextDelta = this.viewerScrollDelta;
+      this.viewerScrollDelta = 0;
+      this.viewerContent.scroll(nextDelta);
+      this.screen.render();
+    }, 16);
+  }
+
+  getViewerPageSize() {
+    if (!this.viewerContent) return 1;
+    const coords = this.viewerContent._getCoords && this.viewerContent._getCoords();
+    if (coords) return Math.max(1, coords.yl - coords.yi - 1);
+    if (typeof this.viewerContent.height === 'number') return Math.max(1, this.viewerContent.height - 1);
+    return Math.max(1, this.screen.height - 6);
+  }
+
+  scrollViewerTo(position) {
+    if (!this.viewerContent || this.viewerSearch) return;
+    this.viewerScrollDelta = 0;
+    this.viewerContent.scrollTo(position);
     this.screen.render();
   }
 
@@ -675,6 +711,8 @@ class CommanderUI {
     this.viewerContent = null;
     this.viewerFooter = null;
     this.viewerSearch = null;
+    this.viewerScrollDelta = 0;
+    this.viewerScrollScheduled = false;
     this.viewerRawContent = null;
     this.viewerIsHex = false;
     this.viewerEscapedContent = null;
@@ -684,6 +722,7 @@ class CommanderUI {
 
   openViewerSearch() {
     if (!this.viewerPopup || this.viewerSearch) return;
+    this.screen.program.hideCursor();
 
     this.viewerSearch = blessed.box({
       parent: this.viewerPopup,
@@ -712,9 +751,10 @@ class CommanderUI {
         this.screen.program.input.removeListener('data', onRawSearchData);
         this.viewerSearch.destroy();
         this.viewerSearch = null;
-        this.screen.program.hideCursor();
         if (this.viewerContent) this.viewerContent.focus();
+        this.screen.program.hideCursor();
         this.screen.render();
+        this.screen.program.hideCursor();
       }
     };
 
@@ -768,6 +808,7 @@ class CommanderUI {
 
     this.screen.program.input.on('data', onRawSearchData);
     renderInput();
+    this.screen.program.hideCursor();
   }
 
   scrollToMatch() {
@@ -1137,6 +1178,24 @@ class CommanderUI {
     });
     this.screen.key(['b'], () => {
       if (this.viewerPopup && !this.viewerSearch) this.viewerFindPrev();
+    });
+    this.screen.key(['up', 'k'], () => {
+      if (this.viewerPopup && !this.viewerSearch) this.queueViewerScroll(-1);
+    });
+    this.screen.key(['down', 'j'], () => {
+      if (this.viewerPopup && !this.viewerSearch) this.queueViewerScroll(1);
+    });
+    this.screen.key(['pageup'], () => {
+      if (this.viewerPopup && !this.viewerSearch) this.queueViewerScroll(-this.getViewerPageSize());
+    });
+    this.screen.key(['pagedown'], () => {
+      if (this.viewerPopup && !this.viewerSearch) this.queueViewerScroll(this.getViewerPageSize());
+    });
+    this.screen.key(['home', 'g'], () => {
+      if (this.viewerPopup && !this.viewerSearch) this.scrollViewerTo(0);
+    });
+    this.screen.key(['end', 'S-g'], () => {
+      if (this.viewerPopup && !this.viewerSearch) this.scrollViewerTo(this.viewerContent.getScrollHeight());
     });
     this.screen.key(['S-i'], () => {
       if (this.editingMacro || this.helpPopup || this.confirmPopup) return;
