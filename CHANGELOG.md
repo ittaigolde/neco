@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.2.0 (unreleased)
+## 0.2.0 (2026-04-18)
 
 ### Added
 - **Archive browser** — Enter on a `.zip`, `.tar`, `.tar.gz`, or `.tgz` file opens an archive browsing mode with cyan-colored UI. Navigate folders, F3 to preview files, Enter to extract and insert path.

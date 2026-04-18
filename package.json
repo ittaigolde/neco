@@ -1,6 +1,6 @@
 {
   "name": "@ittaigolde/neco",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "NECO - Neural Commander: a TUI wrapper that adds a file explorer and hotkey macros to any CLI",
   "main": "dis-cli.js",
   "bin": {
@@ -9,7 +9,7 @@
   "files": [
     "dis-cli.js",
     "src/",
-    "scripts/"
+    "scripts/postinstall.js"
   ],
   "scripts": {
     "postinstall": "node scripts/postinstall.js"
@@ -27,7 +27,7 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "https://github.com/ittaigolde/neco.git"
+    "url": "git+https://github.com/ittaigolde/neco.git"
   },
   "type": "commonjs",
   "dependencies": {
