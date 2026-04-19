@@ -7,7 +7,9 @@ const AdmZip = require('adm-zip');
 const tar = require('tar');
 const {
   archiveTempRoot,
+  buildArchiveTree,
   extractArchiveFile,
+  getArchiveContentsAt,
   getArchiveType,
   normalizeArchivePath,
   readArchiveEntries
@@ -36,6 +38,37 @@ test('archiveTempRoot is stable for the same archive metadata', () => {
   const archive = path.join(dir, 'sample.zip');
   fs.writeFileSync(archive, 'zip bytes');
   assert.equal(archiveTempRoot(archive), archiveTempRoot(archive));
+});
+
+test('buildArchiveTree adds implied parent directories and sorts entries', () => {
+  const time = new Date('2026-04-19T00:00:00Z');
+  const tree = buildArchiveTree([
+    { path: 'z/file.txt', isDirectory: false, size: 1, time },
+    { path: 'a/b/c.txt', isDirectory: false, size: 2, time },
+    { path: 'a/d/', isDirectory: true, size: 0, time }
+  ]);
+
+  assert.deepEqual(tree.dirs, ['a', 'a/b', 'a/d', 'z']);
+  assert.deepEqual(tree.files.map((file) => file.path), ['a/b/c.txt', 'z/file.txt']);
+});
+
+test('getArchiveContentsAt returns immediate children for root and nested paths', () => {
+  const time = new Date('2026-04-19T00:00:00Z');
+  const tree = buildArchiveTree([
+    { path: 'folder/a.txt', isDirectory: false, size: 1, time },
+    { path: 'folder/nested/b.txt', isDirectory: false, size: 2, time },
+    { path: 'root.txt', isDirectory: false, size: 3, time }
+  ]);
+
+  const root = getArchiveContentsAt(tree, '/');
+  assert.deepEqual(root.dirs, ['folder']);
+  assert.deepEqual(root.files.map((file) => file.name), ['root.txt']);
+
+  const folder = getArchiveContentsAt(tree, 'folder');
+  assert.deepEqual(folder.dirs, ['nested']);
+  assert.deepEqual(folder.files, [
+    { name: 'a.txt', size: 1, time, fullPath: 'folder/a.txt' }
+  ]);
 });
 
 test('readArchiveEntries and extractArchiveFile support zip archives', () => {

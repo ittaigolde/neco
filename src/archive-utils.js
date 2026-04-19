@@ -71,6 +71,72 @@ function readArchiveEntries(fullPath, type = getArchiveType(fullPath)) {
   return entries;
 }
 
+function buildArchiveTree(entries) {
+  const tree = { dirs: new Set(), files: [] };
+  for (const entry of entries) {
+    let p = entry.path;
+    if (p.startsWith('/')) p = p.slice(1);
+    if (p.endsWith('/')) p = p.slice(0, -1);
+    if (!p) continue;
+
+    if (entry.isDirectory) {
+      tree.dirs.add(p);
+      const parts = p.split('/');
+      for (let i = 1; i < parts.length; i++) {
+        tree.dirs.add(parts.slice(0, i).join('/'));
+      }
+    } else {
+      tree.files.push({ path: p, size: entry.size, time: entry.time });
+      const parts = p.split('/');
+      for (let i = 1; i < parts.length; i++) {
+        tree.dirs.add(parts.slice(0, i).join('/'));
+      }
+    }
+  }
+
+  return {
+    dirs: [...tree.dirs].sort((a, b) => a.localeCompare(b)),
+    files: tree.files.sort((a, b) => a.path.localeCompare(b.path))
+  };
+}
+
+function getArchiveContentsAt(archiveTree, archivePath) {
+  let prefix = archivePath === '/' ? '' : archivePath.replace(/^\//, '');
+  const dirs = new Set();
+  const files = [];
+
+  for (const d of archiveTree.dirs) {
+    if (prefix && !d.startsWith(prefix + '/')) continue;
+    if (!prefix && d.includes('/')) {
+      dirs.add(d.split('/')[0]);
+      continue;
+    }
+    const relative = prefix ? d.slice(prefix.length + 1) : d;
+    if (!relative || relative.includes('/')) {
+      if (relative && !prefix) continue;
+      if (relative && relative.includes('/')) {
+        dirs.add(relative.split('/')[0]);
+      }
+      continue;
+    }
+    dirs.add(relative);
+  }
+
+  for (const f of archiveTree.files) {
+    if (prefix && !f.path.startsWith(prefix + '/')) continue;
+    const relative = prefix ? f.path.slice(prefix.length + 1) : f.path;
+    if (!relative) continue;
+    if (relative.includes('/')) {
+      dirs.add(relative.split('/')[0]);
+      continue;
+    }
+    files.push({ name: relative, size: f.size, time: f.time, fullPath: f.path });
+  }
+
+  files.sort((a, b) => a.name.localeCompare(b.name));
+  return { dirs: [...dirs].sort((a, b) => a.localeCompare(b)), files };
+}
+
 function extractArchiveFile(archivePath, archiveType, entryPath) {
   const safeEntryPath = normalizeArchivePath(entryPath);
   if (!safeEntryPath) return null;
@@ -104,7 +170,9 @@ function extractArchiveFile(archivePath, archiveType, entryPath) {
 module.exports = {
   NECO_TEMP_DIR,
   archiveTempRoot,
+  buildArchiveTree,
   extractArchiveFile,
+  getArchiveContentsAt,
   getArchiveType,
   normalizeArchivePath,
   readArchiveEntries
