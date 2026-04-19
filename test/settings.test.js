@@ -85,7 +85,7 @@ test('normalizeSettings preserves null favorites default', () => {
   assert.equal(normalizeSettings({ favorites: null }).favorites, null);
 });
 
-test('normalizeSettings filters macros to slots 2 through 9 with string values', () => {
+test('normalizeSettings filters macros to valid slots, string values, and valid syntax', () => {
   const settings = normalizeSettings({
     macros: {
       1: 'nope',
@@ -93,11 +93,32 @@ test('normalizeSettings filters macros to slots 2 through 9 with string values',
       9: '<enter>',
       10: 'nope',
       x: 'nope',
-      3: 123
+      3: 123,
+      4: '<typing-start>missing end',
+      5: '<unknown>',
+      6: 'before<typing-start>typed<typing-end>after'
     }
   });
 
-  assert.deepEqual(settings.macros, { 2: 'echo', 9: '<enter>' });
+  assert.deepEqual(settings.macros, {
+    2: 'echo',
+    6: 'before<typing-start>typed<typing-end>after',
+    9: '<enter>'
+  });
+});
+
+test('loadSettings drops invalid hand-edited macro syntax', () => {
+  const file = tempFile('settings.json');
+  fs.writeFileSync(file, JSON.stringify({
+    macros: {
+      2: '<typing-start>well hello<typing-end>',
+      6: 'This should be a test <typing-start>this is typing'
+    }
+  }));
+
+  assert.deepEqual(loadSettings(file).macros, {
+    2: '<typing-start>well hello<typing-end>'
+  });
 });
 
 test('saveSettings persists normalized settings', () => {

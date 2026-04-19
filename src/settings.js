@@ -2,6 +2,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { DEFAULT_TEXT_EXTENSIONS } = require('./file-utils');
+const { validateMacro } = require('./macros');
 
 const SETTINGS_FILE = path.join(os.homedir(), '.dis-cli-settings.json');
 const VALID_PANES = new Set(['dir', 'fav', 'file', 'macro']);
@@ -40,7 +41,7 @@ function normalizeMacros(macros) {
   if (!macros || typeof macros !== 'object' || Array.isArray(macros)) return {};
   const normalized = {};
   for (const [slot, value] of Object.entries(macros)) {
-    if (MACRO_SLOTS.has(slot) && typeof value === 'string') {
+    if (MACRO_SLOTS.has(slot) && typeof value === 'string' && validateMacro(value).ok) {
       normalized[slot] = value;
     }
   }
