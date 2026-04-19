@@ -13,11 +13,17 @@ const {
 const {
   DEFAULT_TEXT_EXTENSIONS,
   escapeBlessedTags,
-  formatDate,
   formatHex,
   formatSize,
   isTextFile
 } = require('./file-utils');
+const {
+  formatFileHeader,
+  formatFileRow,
+  nextFileSort,
+  readDirectoryListing,
+  sortFileEntries
+} = require('./file-listing');
 const { MAC_OPT_KEYS, getModKey, validateMacro } = require('./macros');
 const { loadSettings, saveSettings } = require('./settings');
 
@@ -856,60 +862,20 @@ class CommanderUI {
   }
 
   renderFileHeader() {
-    const w = this.getFilePaneInnerWidth();
-    const SIZE_W = 5;
-    const DATE_W = 9;
-    const nameW = Math.max(4, w - SIZE_W - DATE_W - DATE_W - 3);
-
-    const ind = (col) => {
-      if (this.fileSort.col !== col) return '';
-      return this.fileSort.dir === 'asc' ? '↑' : '↓';
-    };
-
-    const nameLbl = ('Name' + ind('name')).padEnd(nameW);
-    const sizeLbl = ('SIZE' + ind('size')).padStart(SIZE_W);
-    const creLbl = ('CRE' + ind('cre')).padEnd(DATE_W);
-    const updLbl = ('UPD' + ind('upd')).padEnd(DATE_W);
-
-    this.fileHeader.setContent(`{bold}${nameLbl} ${sizeLbl} ${creLbl} ${updLbl}{/bold}`);
+    this.fileHeader.setContent(formatFileHeader(this.getFilePaneInnerWidth(), this.fileSort));
     this.screen.render();
   }
 
   renderFileRow(entry) {
-    const w = this.getFilePaneInnerWidth();
-    const SIZE_W = 5;
-    const DATE_W = 9;
-    const nameW = Math.max(4, w - SIZE_W - DATE_W - DATE_W - 3);
-
-    const name = entry.name.length > nameW
-      ? entry.name.slice(0, nameW - 1) + '…'
-      : entry.name.padEnd(nameW);
-    const size = formatSize(entry.size).padStart(SIZE_W);
-    const cre = formatDate(entry.birthtime).padEnd(DATE_W);
-    const upd = formatDate(entry.mtime).padEnd(DATE_W);
-
-    return `${name} ${size} ${cre} ${upd}`;
+    return formatFileRow(entry, this.getFilePaneInnerWidth());
   }
 
   sortFileEntries(entries) {
-    const { col, dir } = this.fileSort;
-    const mult = dir === 'asc' ? 1 : -1;
-    return [...entries].sort((a, b) => {
-      let cmp = 0;
-      if (col === 'name') cmp = a.name.localeCompare(b.name);
-      else if (col === 'size') cmp = a.size - b.size;
-      else if (col === 'cre') cmp = a.birthtime - b.birthtime;
-      else if (col === 'upd') cmp = a.mtime - b.mtime;
-      return cmp * mult;
-    });
+    return sortFileEntries(entries, this.fileSort);
   }
 
   setFileSort(col) {
-    if (this.fileSort.col === col) {
-      this.fileSort.dir = this.fileSort.dir === 'asc' ? 'desc' : 'asc';
-    } else {
-      this.fileSort = { col, dir: 'asc' };
-    }
+    this.fileSort = nextFileSort(this.fileSort, col);
     this.saveSettings();
     this.fileEntries = this.sortFileEntries(this.fileEntries);
     this.renderFileList();
@@ -1557,21 +1523,9 @@ class CommanderUI {
 
   updateDirectoryList() {
     try {
-      const entries = fs.readdirSync(this.cwd, { withFileTypes: true });
-      this.dirList.setItems(['..', ...entries.filter(e => e.isDirectory()).map(e => e.name)]);
-
-      const fileEntries = entries
-        .filter(e => e.isFile())
-        .map(e => {
-          try {
-            const stat = fs.statSync(path.join(this.cwd, e.name));
-            return { name: e.name, size: stat.size, birthtime: stat.birthtime, mtime: stat.mtime };
-          } catch (err) {
-            return { name: e.name, size: 0, birthtime: new Date(0), mtime: new Date(0) };
-          }
-        });
-
-      this.fileEntries = this.sortFileEntries(fileEntries);
+      const listing = readDirectoryListing(this.cwd);
+      this.dirList.setItems(['..', ...listing.directories]);
+      this.fileEntries = this.sortFileEntries(listing.files);
       this.renderFileList();
       this.renderFileHeader();
       this.updatePaneLabels();
