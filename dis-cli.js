@@ -4,12 +4,9 @@ const { execFileSync } = require('child_process');
 const {
   HOTKEYS,
   MACRO_KEYS,
-  TOKEN_MAP,
-  getModKey,
-  isWaitToken,
-  tokenizeMacro,
-  waitTokenMs
+  getModKey
 } = require('./src/macros');
+const MacroRunner = require('./src/macro-runner');
 const { getShowIndicator, loadSettings } = require('./src/settings');
 
 const INVOCATION_CWD = process.cwd();
@@ -103,10 +100,18 @@ setTimeout(async () => {
   });
 
   let isMenuOpen = false;
-  let isTyping = false;
-  let currentTypingSpeed = 0;
-  let macroDepth = 0;
   let onInput;
+  const macroRunner = new MacroRunner({
+    getMacro: (id) => {
+      const settings = loadSettings();
+      return settings.macros && settings.macros[id];
+    },
+    onWrite: (value) => ptyProcess.write(value),
+    onOpenMenu: () => openMenu(),
+    onError: (error, id) => {
+      process.stderr.write(`neco: failed to run macro ${id}: ${error.message}\n`);
+    }
+  });
 
   const restoreTerminal = () => {
     process.stdin.removeListener('data', onInput);
@@ -135,9 +140,9 @@ setTimeout(async () => {
   process.stdout.on('resize', onResize);
 
   onInput = (key) => {
-    if (isTyping && currentTypingSpeed > 0) return;
+    if (macroRunner.shouldSuppressInput()) return;
     if (HOTKEYS.includes(key)) { openMenu(); return; }
-    if (MACRO_KEYS[key]) { runMacro(MACRO_KEYS[key]); return; }
+    if (MACRO_KEYS[key]) { macroRunner.run(MACRO_KEYS[key]); return; }
     if (!isMenuOpen) ptyProcess.write(key);
   };
 
@@ -151,62 +156,11 @@ setTimeout(async () => {
 
   setupTerminal();
 
-  async function runMacro(id) {
-    if (macroDepth > 5) return;
-    try {
-      const settings = loadSettings();
-      const sequence = settings.macros && settings.macros[id];
-      if (sequence) {
-        macroDepth++;
-        await executeMacro(sequence);
-        macroDepth--;
-      }
-    } catch (e) {
-      process.stderr.write(`neco: failed to run macro ${id}: ${e.message}\n`);
-    }
-  }
-
-  async function executeMacro(sequence) {
-    const wasTyping = isTyping;
-    isTyping = true;
-    const parts = tokenizeMacro(sequence);
-    
-    for (const part of parts) {
-      const token = part.value;
-      if (!token) continue;
-      
-      if (part.type === 'token' && TOKEN_MAP[token]) {
-        if (token === '<alt-1>' || token === '<opt-1>') openMenu();
-        else if (token.startsWith('<alt-') || token.startsWith('<opt-')) {
-          const id = parseInt(token.match(/\d+/)[0]);
-          if (id !== 1) await runMacro(id);
-        }
-        else ptyProcess.write(TOKEN_MAP[token]);
-      } else if (part.type === 'token' && token === '<typing-start>') {
-        currentTypingSpeed = 60;
-      } else if (part.type === 'token' && token === '<typing-end>') {
-        currentTypingSpeed = 0;
-      } else if (part.type === 'token' && isWaitToken(token)) {
-        await new Promise(r => setTimeout(r, waitTokenMs(token)));
-      } else {
-        if (currentTypingSpeed > 0) {
-          for (const char of token) {
-            ptyProcess.write(char);
-            await new Promise(r => setTimeout(r, currentTypingSpeed));
-          }
-        } else {
-          ptyProcess.write(token);
-        }
-      }
-    }
-    isTyping = wasTyping;
-  }
-
   function openMenu() {
     if (isMenuOpen) return;
     isMenuOpen = true;
     process.stdin.removeListener('data', onInput);
-    process.stdin.setRawMode(false);
+    if (process.stdin.isTTY) process.stdin.setRawMode(false);
     process.stdin.pause();
     process.stdout.write(DISABLE_WIN32_INPUT);
     process.stdout.write(ALT_SCREEN_ENTER);
