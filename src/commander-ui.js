@@ -630,8 +630,12 @@ class CommanderUI {
       const lines = this.viewerRawContent.split('\n');
       const term = value.toLowerCase();
       for (let i = 0; i < lines.length; i++) {
-        if (lines[i].toLowerCase().includes(term)) {
-          this.viewerMatches.push(i);
+        const lowerLine = lines[i].toLowerCase();
+        let pos = 0;
+        let idx;
+        while ((idx = lowerLine.indexOf(term, pos)) !== -1) {
+          this.viewerMatches.push({ line: i, column: idx });
+          pos = idx + term.length;
         }
       }
 
@@ -671,8 +675,8 @@ class CommanderUI {
 
   scrollToMatch() {
     if (!this.viewerContent || this.viewerMatches.length === 0) return;
-    const line = this.viewerMatches[this.viewerMatchIndex];
-    this.viewerContent.scrollTo(line);
+    const match = this.viewerMatches[this.viewerMatchIndex];
+    this.viewerContent.scrollTo(match.line);
     this.highlightMatches();
     this.updateViewerSearchFooter();
     this.screen.render();
@@ -702,6 +706,7 @@ class CommanderUI {
 
     const term = this.viewerSearchTerm;
     const lines = this.viewerRawContent.split('\n');
+    const currentMatch = this.viewerMatches[this.viewerMatchIndex];
     const escapeTags = (text) => text.replace(/[{}]/g, (m) => m === '{' ? '{open}' : '{close}');
     const highlighted = lines.map((line, lineIndex) => {
       const lowerLine = line.toLowerCase();
@@ -709,11 +714,11 @@ class CommanderUI {
       let result = '';
       let pos = 0;
       let idx;
-      const isCurrentLine = lineIndex === this.viewerMatches[this.viewerMatchIndex];
       while ((idx = lowerLine.indexOf(lowerTerm, pos)) !== -1) {
         result += escapeTags(line.slice(pos, idx));
         const matchText = escapeTags(line.slice(idx, idx + term.length));
-        result += isCurrentLine
+        const isCurrentMatch = currentMatch && lineIndex === currentMatch.line && idx === currentMatch.column;
+        result += isCurrentMatch
           ? `{black-fg}{yellow-bg}${matchText}{/yellow-bg}{/black-fg}`
           : `{inverse}${matchText}{/inverse}`;
         pos = idx + term.length;
