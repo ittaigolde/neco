@@ -67,7 +67,7 @@ class CommanderUI {
     this.archiveTree = null;
     this.archiveListEntries = [];
     this.autoExtractArchive = settings.autoExtractArchive || false;
-    this._mainInputDataListener = null;
+    this._listenerDisposers = new Set();
 
     this.screen = blessed.screen({
       smartCSR: true,
@@ -117,11 +117,27 @@ class CommanderUI {
   }
 
   destroy() {
-    if (this._mainInputDataListener) {
-      this.screen.program.input.removeListener('data', this._mainInputDataListener);
-      this._mainInputDataListener = null;
-    }
+    this.disposeAllListeners();
     this.screen.destroy();
+  }
+
+  trackListener(target, event, handler) {
+    target.on(event, handler);
+    let active = true;
+    const dispose = () => {
+      if (!active) return;
+      active = false;
+      target.removeListener(event, handler);
+      this._listenerDisposers.delete(dispose);
+    };
+    this._listenerDisposers.add(dispose);
+    return dispose;
+  }
+
+  disposeAllListeners() {
+    for (const dispose of [...this._listenerDisposers]) {
+      dispose();
+    }
   }
 
   getFocusedPaneName() {
@@ -346,10 +362,11 @@ class CommanderUI {
     });
 
     let closed = false;
+    let disposeRawData = () => {};
     const cleanup = (answer) => {
       if (closed) return;
       closed = true;
-      this.screen.program.input.removeListener('data', onRawData);
+      disposeRawData();
       popup.destroy();
       this.confirmPopup = null;
       if (answer) {
@@ -369,8 +386,7 @@ class CommanderUI {
 
     this.confirmPopup = popup;
     this.confirmPopup._cleanup = cleanup;
-    this._mainInputDataListener = onRawData;
-    this.screen.program.input.on('data', onRawData);
+    disposeRawData = this.trackListener(this.screen.program.input, 'data', onRawData);
     popup.focus();
     this.screen.render();
   }
@@ -581,9 +597,10 @@ class CommanderUI {
       this.screen.render();
     };
 
+    let disposeRawSearchData = () => {};
     const closeSearch = () => {
       if (this.viewerSearch) {
-        this.screen.program.input.removeListener('data', onRawSearchData);
+        disposeRawSearchData();
         this.viewerSearch.destroy();
         this.viewerSearch = null;
         if (this.viewerContent) this.viewerContent.focus();
@@ -641,7 +658,7 @@ class CommanderUI {
       updateSearch();
     };
 
-    this.screen.program.input.on('data', onRawSearchData);
+    disposeRawSearchData = this.trackListener(this.screen.program.input, 'data', onRawSearchData);
     renderInput();
     this.screen.program.hideCursor();
   }
@@ -946,7 +963,7 @@ class CommanderUI {
       }
     };
 
-    this.screen.program.input.on('data', onRawData);
+    this.trackListener(this.screen.program.input, 'data', onRawData);
 
     this.screen.key(['escape', 'q', 'C-c'], () => {
       if (this.viewerSearch) return; // handled by search's own raw input handler
@@ -1288,11 +1305,13 @@ class CommanderUI {
     const confirmKeypressTarget = process.platform === 'win32' ? this.screen.program : popup;
 
     let closed = false;
+    let disposeRawConfirmData = () => {};
+    let disposeConfirmKeypress = () => {};
     const cleanup = (confirmed) => {
       if (closed) return;
       closed = true;
-      this.screen.program.input.removeListener('data', onRawConfirmData);
-      confirmKeypressTarget.removeListener('keypress', onConfirmKeypress);
+      disposeRawConfirmData();
+      disposeConfirmKeypress();
       popup.destroy();
       this.confirmPopup = null;
       if (previousFocus && !previousFocus.detached) previousFocus.focus();
@@ -1317,8 +1336,8 @@ class CommanderUI {
 
     this.confirmPopup = popup;
     this.confirmPopup._cleanup = cleanup;
-    this.screen.program.input.on('data', onRawConfirmData);
-    confirmKeypressTarget.on('keypress', onConfirmKeypress);
+    disposeRawConfirmData = this.trackListener(this.screen.program.input, 'data', onRawConfirmData);
+    disposeConfirmKeypress = this.trackListener(confirmKeypressTarget, 'keypress', onConfirmKeypress);
     popup.focus();
     this.screen.render();
   }
@@ -1422,11 +1441,13 @@ class CommanderUI {
       this.screen.render();
     };
 
+    let disposeRawEditData = () => {};
+    let disposeEditKeypress = () => {};
     const cleanup = () => {
       this.editingMacro = false;
       this.screen.grabKeys = false;
-      this.screen.program.input.removeListener('data', onRawEditData);
-      editKeypressTarget.removeListener('keypress', onKeypress);
+      disposeRawEditData();
+      disposeEditKeypress();
       prompt.destroy();
       this.macroList.focus();
       this.screen.render();
@@ -1496,12 +1517,14 @@ class CommanderUI {
       renderValue();
     };
 
-    this.screen.program.input.on('data', onRawEditData);
+    disposeRawEditData = this.trackListener(this.screen.program.input, 'data', onRawEditData);
     if (process.platform === 'win32') {
-      editKeypressTarget.on('keypress', onKeypress);
+      disposeEditKeypress = this.trackListener(editKeypressTarget, 'keypress', onKeypress);
     } else {
       setImmediate(() => {
-        if (this.editingMacro) editKeypressTarget.on('keypress', onKeypress);
+        if (this.editingMacro) {
+          disposeEditKeypress = this.trackListener(editKeypressTarget, 'keypress', onKeypress);
+        }
       });
     }
     this.screen.grabKeys = true;
