@@ -673,6 +673,7 @@ class CommanderUI {
     if (!this.viewerContent || this.viewerMatches.length === 0) return;
     const line = this.viewerMatches[this.viewerMatchIndex];
     this.viewerContent.scrollTo(line);
+    this.highlightMatches();
     this.updateViewerSearchFooter();
     this.screen.render();
   }
@@ -702,15 +703,19 @@ class CommanderUI {
     const term = this.viewerSearchTerm;
     const lines = this.viewerRawContent.split('\n');
     const escapeTags = (text) => text.replace(/[{}]/g, (m) => m === '{' ? '{open}' : '{close}');
-    const highlighted = lines.map((line) => {
+    const highlighted = lines.map((line, lineIndex) => {
       const lowerLine = line.toLowerCase();
       const lowerTerm = term.toLowerCase();
       let result = '';
       let pos = 0;
       let idx;
+      const isCurrentLine = lineIndex === this.viewerMatches[this.viewerMatchIndex];
       while ((idx = lowerLine.indexOf(lowerTerm, pos)) !== -1) {
         result += escapeTags(line.slice(pos, idx));
-        result += `{inverse}${escapeTags(line.slice(idx, idx + term.length))}{/inverse}`;
+        const matchText = escapeTags(line.slice(idx, idx + term.length));
+        result += isCurrentLine
+          ? `{black-fg}{yellow-bg}${matchText}{/yellow-bg}{/black-fg}`
+          : `{inverse}${matchText}{/inverse}`;
         pos = idx + term.length;
       }
       result += escapeTags(line.slice(pos));
