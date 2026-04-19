@@ -25,6 +25,12 @@ const {
   readDirectoryListing,
   sortFileEntries
 } = require('./file-listing');
+const {
+  findSearchMatches,
+  highlightSearchMatches,
+  nextMatchIndex,
+  prevMatchIndex
+} = require('./viewer-search');
 const { MAC_OPT_KEYS, getModKey, validateMacro } = require('./macros');
 const { loadSettings, saveSettings } = require('./settings');
 
@@ -644,17 +650,7 @@ class CommanderUI {
         return;
       }
 
-      const lines = this.viewerRawContent.split('\n');
-      const term = value.toLowerCase();
-      for (let i = 0; i < lines.length; i++) {
-        const lowerLine = lines[i].toLowerCase();
-        let pos = 0;
-        let idx;
-        while ((idx = lowerLine.indexOf(term, pos)) !== -1) {
-          this.viewerMatches.push({ line: i, column: idx });
-          pos = idx + term.length;
-        }
-      }
+      this.viewerMatches = findSearchMatches(this.viewerRawContent, value);
 
       if (this.viewerMatches.length > 0) {
         this.viewerMatchIndex = 0;
@@ -721,44 +717,23 @@ class CommanderUI {
       return;
     }
 
-    const term = this.viewerSearchTerm;
-    const lines = this.viewerRawContent.split('\n');
-    const currentMatch = this.viewerMatches[this.viewerMatchIndex];
-    const escapeTags = (text) => text.replace(/[{}]/g, (m) => m === '{' ? '{open}' : '{close}');
-    const highlighted = lines.map((line, lineIndex) => {
-      const lowerLine = line.toLowerCase();
-      const lowerTerm = term.toLowerCase();
-      let result = '';
-      let pos = 0;
-      let idx;
-      while ((idx = lowerLine.indexOf(lowerTerm, pos)) !== -1) {
-        result += escapeTags(line.slice(pos, idx));
-        const matchText = escapeTags(line.slice(idx, idx + term.length));
-        const isCurrentMatch = currentMatch && lineIndex === currentMatch.line && idx === currentMatch.column;
-        result += isCurrentMatch
-          ? `{black-fg}{yellow-bg}${matchText}{/yellow-bg}{/black-fg}`
-          : `{inverse}${matchText}{/inverse}`;
-        pos = idx + term.length;
-      }
-      result += escapeTags(line.slice(pos));
-      return result;
-    }).join('\n');
-
     this.viewerContent.tags = true;
-    this.viewerContent.setContent(highlighted);
+    this.viewerContent.setContent(
+      highlightSearchMatches(this.viewerRawContent, this.viewerSearchTerm, this.viewerMatches, this.viewerMatchIndex)
+    );
     this.updateViewerSearchFooter();
     this.screen.render();
   }
 
   viewerFindNext() {
     if (this.viewerMatches.length === 0) return;
-    this.viewerMatchIndex = (this.viewerMatchIndex + 1) % this.viewerMatches.length;
+    this.viewerMatchIndex = nextMatchIndex(this.viewerMatches, this.viewerMatchIndex);
     this.scrollToMatch();
   }
 
   viewerFindPrev() {
     if (this.viewerMatches.length === 0) return;
-    this.viewerMatchIndex = (this.viewerMatchIndex - 1 + this.viewerMatches.length) % this.viewerMatches.length;
+    this.viewerMatchIndex = prevMatchIndex(this.viewerMatches, this.viewerMatchIndex);
     this.scrollToMatch();
   }
 
