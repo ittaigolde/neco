@@ -35,9 +35,83 @@ test('normalizeSettings fills missing nested settings', () => {
   assert.equal(Array.isArray(settings.textExtensions), true);
 });
 
+test('normalizeSettings rejects invalid pane, path format, and sort values', () => {
+  const settings = normalizeSettings({
+    lastActivePane: 'bad',
+    pathFormat: 'bad $PATH',
+    fileSort: { col: 'bad', dir: 'sideways' }
+  });
+
+  assert.equal(settings.lastActivePane, 'dir');
+  assert.equal(settings.pathFormat, '@"$PATH"');
+  assert.deepEqual(settings.fileSort, { col: 'name', dir: 'asc' });
+});
+
+test('normalizeSettings keeps valid pane, path format, and sort values', () => {
+  const settings = normalizeSettings({
+    lastActivePane: 'macro',
+    pathFormat: '$PATH',
+    fileSort: { col: 'upd', dir: 'desc' }
+  });
+
+  assert.equal(settings.lastActivePane, 'macro');
+  assert.equal(settings.pathFormat, '$PATH');
+  assert.deepEqual(settings.fileSort, { col: 'upd', dir: 'desc' });
+});
+
+test('normalizeSettings coerces booleans to defaults when invalid', () => {
+  const settings = normalizeSettings({
+    showIndicator: 'false',
+    showMacros: 0,
+    autoExtractArchive: 'yes'
+  });
+
+  assert.equal(settings.showIndicator, true);
+  assert.equal(settings.showMacros, true);
+  assert.equal(settings.autoExtractArchive, false);
+});
+
+test('normalizeSettings filters favorites and text extensions to strings', () => {
+  const settings = normalizeSettings({
+    favorites: ['/tmp', 42, null, '~/Downloads'],
+    textExtensions: ['.txt', false, '.md']
+  });
+
+  assert.deepEqual(settings.favorites, ['/tmp', '~/Downloads']);
+  assert.deepEqual(settings.textExtensions, ['.txt', '.md']);
+});
+
+test('normalizeSettings preserves null favorites default', () => {
+  assert.equal(normalizeSettings({ favorites: null }).favorites, null);
+});
+
+test('normalizeSettings filters macros to slots 2 through 9 with string values', () => {
+  const settings = normalizeSettings({
+    macros: {
+      1: 'nope',
+      2: 'echo',
+      9: '<enter>',
+      10: 'nope',
+      x: 'nope',
+      3: 123
+    }
+  });
+
+  assert.deepEqual(settings.macros, { 2: 'echo', 9: '<enter>' });
+});
+
 test('saveSettings persists normalized settings', () => {
   const file = tempFile('settings.json');
-  saveSettings({ showIndicator: false, macros: { 2: 'echo' } }, file);
+  saveSettings({ showIndicator: false, macros: { 2: 'echo', 1: 'drop' } }, file);
   assert.equal(getShowIndicator(file), false);
   assert.deepEqual(loadSettings(file).macros, { 2: 'echo' });
+});
+
+test('saveSettings creates parent directories and leaves no temp file behind', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'neco-settings-test-'));
+  const file = path.join(dir, 'nested', 'settings.json');
+  saveSettings({ pathFormat: '$PATH' }, file);
+
+  assert.equal(loadSettings(file).pathFormat, '$PATH');
+  assert.deepEqual(fs.readdirSync(path.dirname(file)), ['settings.json']);
 });
