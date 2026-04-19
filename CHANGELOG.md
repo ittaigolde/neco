@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.2 (2026-04-19)
 
 ### Fixed
 - Closing help with `Esc` redraws the underlying Commander panes cleanly.
