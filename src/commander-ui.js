@@ -1256,6 +1256,9 @@ class CommanderUI {
     this.helpPopup = null;
 
     if (previousFocus && !previousFocus.detached) previousFocus.focus();
+    this.screen.realloc();
+    this.updatePaneLabels();
+    this.updateFooter();
     this.screen.render();
   }
 
