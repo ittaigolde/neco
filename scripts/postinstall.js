@@ -18,3 +18,23 @@ try {
     ''
   ].join('\n'));
 }
+
+try {
+  const fs = require('fs');
+  const path = require('path');
+  const helperPath = path.join(
+    __dirname,
+    '..',
+    'node_modules',
+    'node-pty',
+    'prebuilds',
+    `${process.platform}-${process.arch}`,
+    'spawn-helper'
+  );
+
+  if (process.platform !== 'win32' && fs.existsSync(helperPath)) {
+    fs.chmodSync(helperPath, 0o755);
+  }
+} catch (e) {
+  console.error(`neco: failed to repair node-pty spawn-helper permissions: ${e.message}`);
+}
