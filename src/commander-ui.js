@@ -8,6 +8,7 @@ const {
   extractArchiveFile,
   getArchiveContentsAt,
   getArchiveType,
+  readArchiveFileBuffer,
   readArchiveEntries
 } = require('./archive-utils');
 const {
@@ -295,6 +296,10 @@ class CommanderUI {
     return extractArchiveFile(this.archiveFile, this.archiveType, entryPath);
   }
 
+  readArchiveFileBuffer(entryPath) {
+    return readArchiveFileBuffer(this.archiveFile, this.archiveType, entryPath);
+  }
+
   handleArchiveSelect(index) {
     const selected = this.archiveListEntries[index];
     if (!selected) return;
@@ -402,12 +407,17 @@ class CommanderUI {
     if (!selected || selected.type !== 'file') return;
     const file = selected.file;
 
-    const tempPath = this.extractArchiveFile(file.fullPath);
-    if (!tempPath) {
-      this.showViewerMessage('Failed to extract file.');
+    let buffer;
+    try { buffer = this.readArchiveFileBuffer(file.fullPath); }
+    catch (e) {
+      this.showViewerMessage(`Failed to read archive file: ${e.message}`);
       return;
     }
-    this.showFileViewer(tempPath);
+    if (!buffer) {
+      this.showViewerMessage('Failed to read archive file.');
+      return;
+    }
+    this.showFileViewerFromBuffer(file.name, buffer);
   }
 
   isArchiveFile(filename) {
@@ -438,25 +448,32 @@ class CommanderUI {
       return;
     }
 
+    let buf;
+    try { buf = fs.readFileSync(fullPath); }
+    catch (e) {
+      this.showViewerMessage(`Failed to read file: ${e.message}`);
+      return;
+    }
+
+    this.showFileViewerFromBuffer(filename, buf);
+  }
+
+  showFileViewerFromBuffer(filename, buf) {
+    if (this.viewerPopup) return;
+
+    if (buf.length > MAX_VIEW_SIZE) {
+      this.showViewerMessage(`File too large to view (${formatSize(buf.length)}). Max: 1M`);
+      return;
+    }
+
     let content;
     if (!this.isTextFile(filename)) {
-      let buf;
-      try { buf = fs.readFileSync(fullPath); }
-      catch (e) {
-        this.showViewerMessage(`Failed to read file: ${e.message}`);
-        return;
-      }
       content = this.formatHex(buf);
       this.viewerIsHex = true;
     } else {
-      try { content = fs.readFileSync(fullPath, 'utf8'); }
-      catch (e) {
-        this.showViewerMessage(`Failed to read file: ${e.message}`);
-        return;
-      }
+      content = buf.toString('utf8');
       this.viewerIsHex = false;
     }
-
     const previousFocus = this.screen.focused;
 
     this.viewerPopup = blessed.box({

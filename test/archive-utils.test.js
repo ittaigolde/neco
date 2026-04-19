@@ -12,6 +12,7 @@ const {
   getArchiveContentsAt,
   getArchiveType,
   normalizeArchivePath,
+  readArchiveFileBuffer,
   readArchiveEntries
 } = require('../src/archive-utils');
 
@@ -82,6 +83,7 @@ test('readArchiveEntries and extractArchiveFile support zip archives', () => {
   assert.equal(entries.some((entry) => entry.path === 'folder/file.txt'), true);
   const extracted = extractArchiveFile(archive, 'zip', 'folder/file.txt');
   assert.equal(fs.readFileSync(extracted, 'utf8'), 'hello');
+  assert.equal(readArchiveFileBuffer(archive, 'zip', 'folder/file.txt').toString('utf8'), 'hello');
 });
 
 test('readArchiveEntries and extractArchiveFile support tar archives', () => {
@@ -96,4 +98,16 @@ test('readArchiveEntries and extractArchiveFile support tar archives', () => {
   assert.equal(entries.some((entry) => entry.path === 'folder/file.txt'), true);
   const extracted = extractArchiveFile(archive, 'tar', 'folder/file.txt');
   assert.equal(fs.readFileSync(extracted, 'utf8'), 'hello');
+  assert.equal(readArchiveFileBuffer(archive, 'tar', 'folder/file.txt').toString('utf8'), 'hello');
+});
+
+test('readArchiveFileBuffer rejects traversal and missing entries', () => {
+  const dir = tempDir();
+  const archive = path.join(dir, 'sample.zip');
+  const zip = new AdmZip();
+  zip.addFile('folder/file.txt', Buffer.from('hello'));
+  zip.writeZip(archive);
+
+  assert.equal(readArchiveFileBuffer(archive, 'zip', '../file.txt'), null);
+  assert.equal(readArchiveFileBuffer(archive, 'zip', 'missing.txt'), null);
 });

@@ -167,6 +167,39 @@ function extractArchiveFile(archivePath, archiveType, entryPath) {
   return destPath;
 }
 
+function readArchiveFileBuffer(archivePath, archiveType, entryPath) {
+  const safeEntryPath = normalizeArchivePath(entryPath);
+  if (!safeEntryPath) return null;
+
+  if (archiveType === 'zip') {
+    const zip = new AdmZip(archivePath);
+    const entry = zip.getEntries().find((candidate) => normalizeArchivePath(candidate.entryName) === safeEntryPath);
+    if (!entry || entry.isDirectory) return null;
+    return entry.getData();
+  }
+
+  if (archiveType === 'tar') {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'neco-view-'));
+    const destPath = path.join(root, ...safeEntryPath.split('/'));
+    try {
+      tar.extract({
+        file: archivePath,
+        cwd: root,
+        sync: true,
+        filter: (entryName, entry) => {
+          return entry.type === 'File' && normalizeArchivePath(entryName) === safeEntryPath;
+        }
+      });
+      if (!fs.existsSync(destPath)) return null;
+      return fs.readFileSync(destPath);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  }
+
+  return null;
+}
+
 module.exports = {
   NECO_TEMP_DIR,
   archiveTempRoot,
@@ -175,5 +208,6 @@ module.exports = {
   getArchiveContentsAt,
   getArchiveType,
   normalizeArchivePath,
+  readArchiveFileBuffer,
   readArchiveEntries
 };
