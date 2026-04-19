@@ -2,48 +2,25 @@ const blessed = require('blessed');
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
-const crypto = require('crypto');
 const { spawn } = require('child_process');
-const AdmZip = require('adm-zip');
-const tar = require('tar');
+const {
+  extractArchiveFile,
+  getArchiveType,
+  readArchiveEntries
+} = require('./archive-utils');
+const {
+  DEFAULT_TEXT_EXTENSIONS,
+  escapeBlessedTags,
+  formatDate,
+  formatHex,
+  formatSize,
+  isTextFile
+} = require('./file-utils');
+const { MAC_OPT_KEYS, findInvalidMacroToken, getModKey } = require('./macros');
+const { loadSettings, saveSettings } = require('./settings');
 
-const SETTINGS_FILE = path.join(os.homedir(), '.dis-cli-settings.json');
-const MOD_KEY = process.platform === 'win32' ? 'Alt' : 'Opt';
-// macOS Option+2..9 in terminals with Option key set to Normal (not Meta/ESC)
-const MAC_OPT_KEYS = { '™': 2, '£': 3, '¢': 4, '∞': 5, '§': 6, '¶': 7, '•': 8, 'ª': 9 };
-const DEFAULT_TEXT_EXTENSIONS = [
-  '.txt', '.md', '.mdx', '.js', '.ts', '.jsx', '.tsx', '.json', '.yml', '.yaml',
-  '.xml', '.html', '.css', '.scss', '.sh', '.bash', '.zsh', '.py', '.rb', '.go',
-  '.rs', '.c', '.cpp', '.h', '.java', '.toml', '.ini', '.cfg', '.conf', '.env',
-  '.log', '.csv', '.sql', '.graphql', '.vue', '.svelte', '.astro', '.lock',
-  '.mjs', '.cjs', '.bat', '.cmd', '.ps1', '.php', '.pl', '.swift', '.kt',
-  '.gradle', '.makefile', '.dockerfile', '.gitignore', '.editorconfig'
-];
+const MOD_KEY = getModKey();
 const MAX_VIEW_SIZE = 1024 * 1024; // 1MB
-const NECO_TEMP_DIR = path.join(os.tmpdir(), 'neco-extract');
-
-const VALID_MACRO_TOKENS = new Set([
-  '<enter>', '<tab>', '<esc>',
-  '<up>', '<down>', '<left>', '<right>',
-  '<typing-start>', '<typing-end>',
-  '<alt-1>', '<alt-2>', '<alt-3>', '<alt-4>', '<alt-5>', '<alt-6>', '<alt-7>', '<alt-8>', '<alt-9>',
-  '<opt-1>', '<opt-2>', '<opt-3>', '<opt-4>', '<opt-5>', '<opt-6>', '<opt-7>', '<opt-8>', '<opt-9>'
-]);
-
-function formatSize(bytes) {
-  if (bytes >= 1024 * 1024 * 1024) return `${Math.ceil(bytes / (1024 * 1024 * 1024))}G`;
-  if (bytes >= 1024 * 1024) return `${Math.ceil(bytes / (1024 * 1024))}M`;
-  if (bytes >= 1024) return `${Math.ceil(bytes / 1024)}K`;
-  return `${bytes}B`;
-}
-
-function formatDate(date) {
-  const months = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
-  const m = months[date.getMonth()];
-  const d = String(date.getDate()).padStart(2, ' ');
-  const y = String(date.getFullYear()).slice(2);
-  return `${m} ${d} ${y}`;
-}
 
 function openInExplorer(fullPath) {
   try {
@@ -57,31 +34,12 @@ function openInExplorer(fullPath) {
   } catch (e) {}
 }
 
-function normalizeArchivePath(entryPath) {
-  const normalized = entryPath.replace(/\\/g, '/').replace(/^[a-zA-Z]:/, '').replace(/^\/+/, '');
-  const parts = [];
-  for (const part of normalized.split('/')) {
-    if (!part || part === '.') continue;
-    if (part === '..') return null;
-    parts.push(part);
-  }
-  return parts.length ? parts.join('/') : null;
-}
-
-function archiveTempRoot(archivePath) {
-  const stat = fs.statSync(archivePath);
-  const key = `${path.resolve(archivePath)}:${stat.size}:${stat.mtimeMs}`;
-  const hash = crypto.createHash('sha256').update(key).digest('hex').slice(0, 16);
-  const name = path.basename(archivePath).replace(/[<>:"/\\|?*\x00-\x1f]/g, '_');
-  return path.join(NECO_TEMP_DIR, `${name}-${hash}`);
-}
-
 class CommanderUI {
   constructor(onSelect, onCancel, invocationCwd) {
     this.onSelect = onSelect;
     this.onCancel = onCancel;
 
-    const settings = this.loadSettings();
+    const settings = loadSettings();
     this.cwd = (settings.lastCwd && fs.existsSync(settings.lastCwd)) ? settings.lastCwd
       : (invocationCwd && fs.existsSync(invocationCwd)) ? invocationCwd
       : process.cwd();
@@ -107,6 +65,7 @@ class CommanderUI {
     this.archiveTree = null;
     this.archiveListEntries = [];
     this.autoExtractArchive = settings.autoExtractArchive || false;
+    this._mainInputDataListener = null;
 
     this.screen = blessed.screen({
       smartCSR: true,
@@ -139,13 +98,6 @@ class CommanderUI {
     this.screen.program.hideCursor();
   }
 
-  loadSettings() {
-    if (fs.existsSync(SETTINGS_FILE)) {
-      try { return JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8')); } catch (e) { return {}; }
-    }
-    return {};
-  }
-
   saveSettings() {
     const settings = {
       lastCwd: this.cwd,
@@ -159,7 +111,15 @@ class CommanderUI {
       textExtensions: [...this.textExtensions],
       autoExtractArchive: this.autoExtractArchive
     };
-    fs.writeFileSync(SETTINGS_FILE, JSON.stringify(settings, null, 2));
+    saveSettings(settings);
+  }
+
+  destroy() {
+    if (this._mainInputDataListener) {
+      this.screen.program.input.removeListener('data', this._mainInputDataListener);
+      this._mainInputDataListener = null;
+    }
+    this.screen.destroy();
   }
 
   getFocusedPaneName() {
@@ -199,37 +159,7 @@ class CommanderUI {
   }
 
   readArchiveEntries(fullPath, type) {
-    const entries = [];
-    if (type === 'zip') {
-      const zip = new AdmZip(fullPath);
-      for (const entry of zip.getEntries()) {
-        const normalizedPath = normalizeArchivePath(entry.entryName);
-        if (!normalizedPath) continue;
-        entries.push({
-          path: normalizedPath,
-          isDirectory: entry.isDirectory,
-          size: entry.header.size,
-          time: entry.header.time
-        });
-      }
-    } else if (type === 'tar') {
-      tar.list({
-        file: fullPath,
-        sync: true,
-        onReadEntry: (entry) => {
-          const normalizedPath = normalizeArchivePath(entry.path);
-          if (!normalizedPath) return;
-          if (entry.type !== 'File' && entry.type !== 'Directory') return;
-          entries.push({
-            path: normalizedPath,
-            isDirectory: entry.type === 'Directory',
-            size: entry.size || 0,
-            time: entry.mtime || new Date(0)
-          });
-        }
-      });
-    }
-    return entries;
+    return readArchiveEntries(fullPath, type);
   }
 
   buildArchiveTree(entries) {
@@ -395,33 +325,7 @@ class CommanderUI {
   }
 
   extractArchiveFile(entryPath) {
-    const safeEntryPath = normalizeArchivePath(entryPath);
-    if (!safeEntryPath) return null;
-
-    const root = archiveTempRoot(this.archiveFile);
-    const destPath = path.join(root, ...safeEntryPath.split('/'));
-    if (fs.existsSync(destPath)) return destPath;
-
-    fs.mkdirSync(path.dirname(destPath), { recursive: true });
-
-    if (this.archiveType === 'zip') {
-      const zip = new AdmZip(this.archiveFile);
-      const entry = zip.getEntries().find((candidate) => normalizeArchivePath(candidate.entryName) === safeEntryPath);
-      if (!entry) return null;
-      fs.writeFileSync(destPath, entry.getData());
-    } else if (this.archiveType === 'tar') {
-      fs.mkdirSync(root, { recursive: true });
-      tar.extract({
-        file: this.archiveFile,
-        cwd: root,
-        sync: true,
-        filter: (entryName, entry) => {
-          return entry.type === 'File' && normalizeArchivePath(entryName) === safeEntryPath;
-        }
-      });
-      if (!fs.existsSync(destPath)) return null;
-    }
-    return destPath;
+    return extractArchiveFile(this.archiveFile, this.archiveType, entryPath);
   }
 
   handleArchiveSelect(index) {
@@ -459,7 +363,7 @@ class CommanderUI {
       const formatted = this.pathFormat.replace('$PATH', tempPath);
       this.saveSettings();
       this.archiveMode = false;
-      this.screen.destroy();
+      this.destroy();
       this.onSelect(formatted);
     };
 
@@ -520,6 +424,7 @@ class CommanderUI {
 
     this.confirmPopup = popup;
     this.confirmPopup._cleanup = cleanup;
+    this._mainInputDataListener = onRawData;
     this.screen.program.input.on('data', onRawData);
     popup.focus();
     this.screen.render();
@@ -539,42 +444,15 @@ class CommanderUI {
   }
 
   isArchiveFile(filename) {
-    const name = filename.toLowerCase();
-    if (name.endsWith('.tar.gz')) return 'tar';
-    const ext = path.extname(name);
-    if (ext === '.zip') return 'zip';
-    if (ext === '.tar') return 'tar';
-    if (ext === '.tgz') return 'tar';
-    if (ext === '.gz' && name.endsWith('.tar.gz')) return 'tar';
-    return null;
+    return getArchiveType(filename);
   }
 
   isTextFile(filename) {
-    const ext = path.extname(filename).toLowerCase();
-    if (this.textExtensions.has(ext)) return true;
-    const base = path.basename(filename).toLowerCase();
-    return ['makefile', 'dockerfile', '.gitignore', '.editorconfig', 'license', 'readme'].includes(base);
+    return isTextFile(filename, this.textExtensions);
   }
 
   formatHex(buf) {
-    const lines = [];
-    const bytesPerLine = 16;
-    for (let offset = 0; offset < buf.length; offset += bytesPerLine) {
-      const slice = buf.slice(offset, offset + bytesPerLine);
-      const addr = offset.toString(16).padStart(8, '0');
-      const hexParts = [];
-      for (let i = 0; i < bytesPerLine; i++) {
-        if (i < slice.length) {
-          hexParts.push(slice[i].toString(16).padStart(2, '0'));
-        } else {
-          hexParts.push('  ');
-        }
-      }
-      const hex = hexParts.slice(0, 8).join(' ') + '  ' + hexParts.slice(8).join(' ');
-      const ascii = Array.from(slice).map(b => (b >= 0x20 && b <= 0x7e) ? String.fromCharCode(b) : '.').join('');
-      lines.push(`${addr}  ${hex}  ${ascii}`);
-    }
-    return lines.join('\n');
+    return formatHex(buf);
   }
 
   showFileViewer(fullPath) {
@@ -582,7 +460,11 @@ class CommanderUI {
 
     const filename = path.basename(fullPath);
     let stat;
-    try { stat = fs.statSync(fullPath); } catch (e) { return; }
+    try { stat = fs.statSync(fullPath); }
+    catch (e) {
+      this.showViewerMessage(`Failed to stat file: ${e.message}`);
+      return;
+    }
 
     if (stat.size > MAX_VIEW_SIZE) {
       this.showViewerMessage(`File too large to view (${formatSize(stat.size)}). Max: 1M`);
@@ -592,11 +474,19 @@ class CommanderUI {
     let content;
     if (!this.isTextFile(filename)) {
       let buf;
-      try { buf = fs.readFileSync(fullPath); } catch (e) { return; }
+      try { buf = fs.readFileSync(fullPath); }
+      catch (e) {
+        this.showViewerMessage(`Failed to read file: ${e.message}`);
+        return;
+      }
       content = this.formatHex(buf);
       this.viewerIsHex = true;
     } else {
-      try { content = fs.readFileSync(fullPath, 'utf8'); } catch (e) { return; }
+      try { content = fs.readFileSync(fullPath, 'utf8'); }
+      catch (e) {
+        this.showViewerMessage(`Failed to read file: ${e.message}`);
+        return;
+      }
       this.viewerIsHex = false;
     }
 
@@ -650,7 +540,7 @@ class CommanderUI {
     this.viewerScrollDelta = 0;
     this.viewerScrollScheduled = false;
     this.viewerRawContent = content;
-    this.viewerEscapedContent = content.replace(/[{}]/g, (m) => m === '{' ? '{open}' : '{close}');
+    this.viewerEscapedContent = escapeBlessedTags(content);
     this.viewerContent.setContent(this.viewerEscapedContent);
 
     this.viewerContent.focus();
@@ -882,28 +772,7 @@ class CommanderUI {
   }
 
   findInvalidMacroToken(sequence) {
-    for (let i = 0; i < sequence.length; i++) {
-      if (sequence[i] === '\\' && sequence[i + 1] === '<') {
-        const escapedEnd = sequence.indexOf('>', i + 2);
-        if (escapedEnd !== -1) {
-          i = escapedEnd;
-          continue;
-        }
-      }
-
-      if (sequence[i] !== '<') continue;
-
-      const end = sequence.indexOf('>', i + 1);
-      if (end === -1) continue;
-
-      const token = sequence.slice(i, end + 1);
-      if (!VALID_MACRO_TOKENS.has(token) && !/^<wait\s+\d+>$/.test(token)) {
-        return token;
-      }
-      i = end;
-    }
-
-    return null;
+    return findInvalidMacroToken(sequence);
   }
 
   createLayout() {
@@ -1153,8 +1022,7 @@ class CommanderUI {
         return;
       }
       this.saveSettings();
-      this.screen.program.input.removeListener('data', onRawData);
-      this.screen.destroy();
+      this.destroy();
       this.onCancel();
     });
 
@@ -1314,7 +1182,7 @@ class CommanderUI {
       if (!entry) return;
       const fullPath = path.join(this.cwd, entry.name);
       this.saveSettings();
-      this.screen.destroy();
+      this.destroy();
       this.onSelect(this.pathFormat.replace('$PATH', fullPath));
     });
 

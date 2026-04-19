@@ -12,7 +12,13 @@
     "scripts/postinstall.js"
   ],
   "scripts": {
+    "test": "node --test",
+    "test:unit": "node --test test/*.test.js",
+    "pack:check": "npm pack --dry-run --cache /tmp/neco-npm-cache",
     "postinstall": "node scripts/postinstall.js"
+  },
+  "engines": {
+    "node": ">=18"
   },
   "keywords": [
     "cli",

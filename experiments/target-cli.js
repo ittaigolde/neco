@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+const path = require('path');
 const readline = require('readline');
 
 const rl = readline.createInterface({
@@ -35,7 +36,7 @@ rl.on('line', (line) => {
 
   if (input === '/count') {
     const fs = require('fs');
-    const cPath = 'C:\\Users\\ittai\\cl-projects\\disnpm\\counter.txt';
+    const cPath = path.join(__dirname, 'counter.txt');
     let count = 0;
     if (fs.existsSync(cPath)) {
       count = parseInt(fs.readFileSync(cPath, 'utf8'), 10) || 0;

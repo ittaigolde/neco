@@ -1,4 +1,5 @@
 const pty = require('node-pty');
+const path = require('path');
 
 const tools = [
   { name: 'claude', action: 'Referencing a Download' },
@@ -21,7 +22,7 @@ async function runDemo(toolConfig) {
   console.log(`\n\x1b[1;34m>>> SCENE: ${toolConfig.name.toUpperCase()} - ${toolConfig.action}\x1b[0m`);
   await sleep(1000);
 
-  const ptyProc = pty.spawn('C:\\Program Files\\nodejs\\node.exe', ['dis-cli.js', toolConfig.name], {
+  const ptyProc = pty.spawn(process.execPath, [path.join(__dirname, '..', 'dis-cli.js'), toolConfig.name], {
     name: 'xterm-256color',
     cols: process.stdout.columns,
     rows: process.stdout.rows,

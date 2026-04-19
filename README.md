@@ -59,7 +59,7 @@ NECO spawns the command in a PTY, proxies all input and output, and listens for 
 | `Opt+1` | Open Commander (file explorer + macro editor) |
 | `Opt+2..9` | Run macro |
 
-> **Key naming:** Throughout this document, `Opt` refers to the Option key on macOS. On Linux, this is the `Alt` key. On Windows, it is `Ctrl`.
+> **Key naming:** Throughout this document, `Opt` refers to the Option key on macOS. On Linux and Windows, this is the `Alt` key.
 
 On macOS, NECO handles both Option-as-Meta terminals (`\x1b2`) and Option-as-character terminals (`™`, `£`, etc.) without requiring any terminal configuration changes.
 
