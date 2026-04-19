@@ -18,7 +18,7 @@ const {
   formatSize,
   isTextFile
 } = require('./file-utils');
-const { MAC_OPT_KEYS, findInvalidMacroToken, getModKey } = require('./macros');
+const { MAC_OPT_KEYS, getModKey, validateMacro } = require('./macros');
 const { loadSettings, saveSettings } = require('./settings');
 
 const MOD_KEY = getModKey();
@@ -716,8 +716,8 @@ class CommanderUI {
     return [path.join(os.homedir(), 'Downloads'), process.cwd()].filter(fs.existsSync);
   }
 
-  findInvalidMacroToken(sequence) {
-    return findInvalidMacroToken(sequence);
+  validateMacro(sequence) {
+    return validateMacro(sequence);
   }
 
   createLayout() {
@@ -1438,9 +1438,9 @@ class CommanderUI {
 
     const save = () => {
       if (!this.editingMacro) return;
-      const invalidToken = this.findInvalidMacroToken(value);
-      if (invalidToken) {
-        setError(`Unknown token: ${invalidToken}  Use \\${invalidToken} to type it literally.`);
+      const validation = this.validateMacro(value);
+      if (!validation.ok) {
+        setError(validation.message);
         return;
       }
       this.macros[id] = value;

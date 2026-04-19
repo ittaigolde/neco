@@ -72,6 +72,13 @@ function waitTokenMs(token) {
 }
 
 function findInvalidMacroToken(sequence) {
+  const result = validateMacro(sequence);
+  return result.code === 'unknown-token' ? result.token : null;
+}
+
+function validateMacro(sequence) {
+  let typingOpen = false;
+
   for (let i = 0; i < sequence.length; i++) {
     if (sequence[i] === '\\' && sequence[i + 1] === '<') {
       const escapedEnd = sequence.indexOf('>', i + 2);
@@ -88,12 +95,48 @@ function findInvalidMacroToken(sequence) {
 
     const token = sequence.slice(i, end + 1);
     if (!VALID_MACRO_TOKENS.has(token) && !isWaitToken(token)) {
-      return token;
+      return {
+        ok: false,
+        code: 'unknown-token',
+        token,
+        message: `Unknown token: ${token}  Use \\${token} to type it literally.`
+      };
+    }
+
+    if (token === '<typing-start>') {
+      if (typingOpen) {
+        return {
+          ok: false,
+          code: 'nested-typing',
+          token,
+          message: '<typing-start> cannot appear before the previous <typing-end>.'
+        };
+      }
+      typingOpen = true;
+    } else if (token === '<typing-end>') {
+      if (!typingOpen) {
+        return {
+          ok: false,
+          code: 'stray-typing-end',
+          token,
+          message: '<typing-end> must follow <typing-start>.'
+        };
+      }
+      typingOpen = false;
     }
     i = end;
   }
 
-  return null;
+  if (typingOpen) {
+    return {
+      ok: false,
+      code: 'missing-typing-end',
+      token: '<typing-start>',
+      message: 'Missing <typing-end> after <typing-start>.'
+    };
+  }
+
+  return { ok: true };
 }
 
 function getModKey(platform = process.platform, upper = false) {
@@ -111,5 +154,6 @@ module.exports = {
   getModKey,
   isWaitToken,
   tokenizeMacro,
+  validateMacro,
   waitTokenMs
 };
