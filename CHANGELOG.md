@@ -1,5 +1,24 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+- Closing help with `Esc` redraws the underlying Commander panes cleanly.
+- Viewer search now distinguishes the active match from other matches and moves by concrete match occurrence.
+- Archive file viewing avoids durable extracted-file artifacts when using `F3`; `Enter` extraction still keeps a usable temp path for the wrapped CLI.
+- Hand-edited invalid macros are dropped during settings normalization.
+- Macro validation now rejects unmatched, stray, or nested typing blocks.
+- `neco --help` no longer loads PTY/UI dependencies.
+- macOS/Linux installs repair the `node-pty` `spawn-helper` executable bit during postinstall.
+
+### Changed
+- Runtime helper code was split into focused modules for archives, file listing, macros, settings, and viewer search.
+- Settings persistence now normalizes values before saving and writes atomically.
+- Experimental prototype scripts live under `experiments/`.
+
+### Tests
+- Added focused unit coverage for archive browsing, file listing, macro validation/execution, settings normalization, and viewer search behavior.
+
 ## 0.2.1 (2026-04-18)
 
 ### Fixed

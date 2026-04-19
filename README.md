@@ -130,12 +130,14 @@ Press `F3` on a `.zip`, `.tar`, `.tar.gz`, or `.tgz` file to browse it without l
 
 - `Enter` on a folder — navigates into that folder
 - `Enter` on a file — extracts it to the system temp directory, inserts the extracted file path, and closes Commander
-- `F3` on a file — extracts it to temp and opens it in the built-in viewer
+- `F3` on a file — opens it in the built-in viewer without leaving a persistent extracted file behind
 - `Esc` — exits archive mode and returns to normal Commander
 
 The first file extraction prompts for confirmation. Choosing "Always" stores `autoExtractArchive: true` in `~/.dis-cli-settings.json`.
 
 Extracted files are kept in temp instead of being deleted on archive exit, so paths inserted into the wrapped CLI remain valid.
+
+Viewer-only archive reads avoid creating durable temp artifacts. If you only press `F3` to inspect a file, NECO reads the file for display and cleans up any internal extraction work before returning to Commander.
 
 ### Path format
 
@@ -187,6 +189,8 @@ Plain text is typed as-is. Special tokens:
 | `<typing-end>` | Disable typing simulation |
 | `\<enter>` | Type the literal text `<enter>` |
 
+Macro edits are validated before saving. Invalid token names, stray `<typing-end>` tokens, nested typing blocks, and `<typing-start>` blocks without a matching `<typing-end>` are rejected in the editor. If you hand-edit the settings file, invalid macro entries are dropped during settings normalization.
+
 ### Example macros
 
 ```
@@ -226,6 +230,8 @@ All settings are stored in `~/.dis-cli-settings.json` and can be edited directly
 - `fileSort` — column and direction for file sorting
 - `textExtensions` — file extensions treated as text in the viewer
 - `autoExtractArchive` — extract archive files without asking every time
+
+Settings are normalized on load and saved atomically. Unknown or malformed values fall back to defaults, and invalid hand-edited macros are removed instead of breaking startup.
 
 ---
 
