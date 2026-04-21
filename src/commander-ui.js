@@ -1203,11 +1203,11 @@ class CommanderUI {
 
     blessed.box({
       parent: this.helpPopup,
-      bottom: 1,
+      bottom: 0,
       right: 2,
       height: 1,
       width: 'shrink',
-      content: '(￣^￣)ゞ Neural Commander (NECO) by Ittai Golde, 2026.',
+      content: ' (￣^￣)ゞ Neural Commander (NECO) by Ittai Golde, 2026. ',
       style: { fg: 'cyan' }
     });
 
